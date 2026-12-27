@@ -1,10 +1,12 @@
-# MyGPA Dasprog — Versi Baru (Tampilan PKM)
+# My GPA — Kalkulator Nilai, IP, IPK & Target Akademik (Versi PKM)
 
-Aplikasi **Sistem Informasi Nilai & IPK Mahasiswa** versi Streamlit dengan
-tampilan baru (tema ungu–indigo PKM). Fitur, teks, alur, dan rumus perhitungan
-sama dengan aplikasi asli `mygpa-dasprog.streamlit.app`.
+Aplikasi Streamlit **My GPA** untuk mahasiswa Universitas Muhammadiyah
+Surakarta: hitung IP semester dan IPK, simulasi nilai, target akademik,
+perencana semester, analisis nilai, dan pengaturan aturan akademik.
 
-Repo ini **terpisah** dari aplikasi lama supaya link lama tidak berubah.
+**Tanpa login/sign in** — pengguna langsung membuka kalkulator. Data tiap
+pengunjung disimpan di SQLite (tabel `kalkulator_state`) dengan ID tamu acak
+di URL (`?tamu=...`), jadi bisa dibuka lagi lewat alamat yang sama.
 
 ## Menjalankan lokal
 
@@ -13,26 +15,27 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Isi
+## Isi repo
 
-- `app.py` — aplikasi Streamlit (tampilan versi baru, tema PKM)
+- `app.py` — entry point Streamlit (router, database, ID tamu, banner, tema)
+- `kalkulator_ui.py` — 10 halaman fitur (Beranda, Dashboard, IP Semester,
+  IPK Kumulatif, Nilai Akhir, Simulator, Target Akademik, Perencana, Analisis,
+  Pengaturan) + popup onboarding Fakultas/Prodi
+- `hitung.py` — logika perhitungan murni (IP, IPK, nilai akhir, minimum,
+  simulasi, target, proyeksi, analisis, Ringkasan Cerdas)
+- `data_kampus.py` — konstanta `FAKULTAS_PRODI` Universitas Muhammadiyah
+  Surakarta (hanya untuk profil; bukan daftar mata kuliah)
 - `banner.jpeg` — banner header
-- `.streamlit/config.toml` — tema warna Streamlit
-- `requirements.txt` — dependensi
-- `test_ganti_password.py` — uji otomatis (46 pengujian)
+- `.streamlit/config.toml` — tema Streamlit
+- `requirements.txt` — dependensi (`streamlit`, `pandas`)
+- `test_*.py` — uji otomatis:
+  - `test_hitung.py` (uji unit logika, 52 pengujian)
+  - `test_aplikasi.py` (AppTest halaman & kalkulasi, 25 pengujian)
+  - `test_fitur_lanjutan.py` (AppTest simulator/target/pengaturan, 17 pengujian)
+  - `test_profil_onboarding.py` (AppTest onboarding fakultas/prodi, 25 pengujian)
 
 ## Database
 
-Database dibuat otomatis: `data_ipk_baru.db` (tidak ikut di-commit).
-
-## Deploy Streamlit (link baru)
-
-Repo ini sengaja terpisah dari repo aplikasi lama. Cara menerbitkan link:
-
-1. Buka https://share.streamlit.io/new (login dengan GitHub `syifajjha`).
-2. Pilih repository **syifajjha/mygpa-dasprog-baru**, branch `main`,
-   Main file `app.py`.
-3. Klik **Deploy**. Subdomain yang disarankan:
-   `mygpa-dasprog-baru` → link menjadi
-   https://mygpa-dasprog-baru.streamlit.app/ (belum dipakai, jadi link lama
-   `mygpa-dasprog.streamlit.app` tetap aman).
+`data_ipk_baru.db` dibuat otomatis dan tidak ikut di-commit. Skala bobot,
+ambang nilai, batas SKS, dan syarat predikat adalah default yang bisa diubah
+di halaman Pengaturan — **sesuaikan dengan aturan kampus**.
