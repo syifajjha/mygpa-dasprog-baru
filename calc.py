@@ -795,3 +795,116 @@ def format_perubahan(nilai: float | None, desimal: int = 2) -> str:
     if abs(float(nilai)) < 0.005:
         return f"{0.0:.{desimal}f}"
     return f"{float(nilai):+.{desimal}f}"
+
+
+# ---------------------------------------------------------------------------
+# 9) SKENARIO SEMESTER DEPAN
+# ---------------------------------------------------------------------------
+# Baris skenario baku yang selalu ditampilkan di tabel hasil.
+IP_SKENARIO_BAKU = (3.00, 3.50, 4.00)
+
+
+def parse_angka_desimal(teks, default: float = 0.0) -> float:
+    """Membaca angka desimal dari teks; menerima koma maupun titik.
+
+    Contoh: "3,80" dan "3.80" sama-sama menghasilkan 3.8. Teks kosong atau
+    tidak valid menghasilkan default.
+    """
+    if isinstance(teks, (int, float)):
+        return float(teks)
+    s = str(teks if teks is not None else "").strip().replace(" ", "")
+    s = s.replace(",", ".")
+    if s.count(".") > 1:
+        return float(default)
+    if s in ("", "-", "+", "."):
+        return float(default)
+    try:
+        return float(s)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def ipk_setelah_semester_depan(ipk_sekarang: float | None,
+                               sks_sekarang: float | None,
+                               sks_depan: float | None,
+                               ip_depan: float | None) -> float:
+    """IPK setelah semester depan dengan IP tertentu.
+
+    Rumus: IPK baru = (IPK sekarang × SKS sekarang + IP depan × SKS depan)
+                      ÷ (SKS sekarang + SKS depan).
+
+    Mengembalikan None bila:
+    - IPK sekarang / SKS sekarang belum ada (None), atau
+    - SKS semester depan <= 0 (pembagian nol).
+    """
+    if ipk_sekarang is None or sks_sekarang is None or ip_depan is None:
+        return None
+    sks_kini = sks_valid(sks_sekarang)
+    sks_baru = sks_valid(sks_depan)
+    if sks_kini <= 0 and sks_baru <= 0:
+        return None
+    if sks_baru <= 0:
+        return None
+    try:
+        ipk = float(ipk_sekarang)
+        ip = float(ip_depan)
+    except (TypeError, ValueError):
+        return None
+    total_sks = sks_kini + sks_baru
+    if total_sks <= 0:
+        return None
+    return (ipk * sks_kini + ip * sks_baru) / total_sks
+
+
+def tabel_skenario_semester_depan(ipk_sekarang: float | None,
+                                  sks_sekarang: float | None,
+                                  sks_depan: float | None,
+                                  ip_skenario: float | None = None) -> dict:
+    """Tabel skenario semester depan: baris baku + satu baris IP sendiri.
+
+    Baris tetap: 3.00, 3.50, 4.00, dan ip_skenario (bila diisi). Hasil
+    dibulatkan 2 desimal. Mengembalikan dict:
+      - baris: list {"ip": float, "ipk": float|None, "ipk_2": str|None}
+      - pesan: pesan jelas bila data kosong atau SKS semester depan 0
+      - bisa: bool (apakah tabel bisa ditampilkan)
+    """
+    if ipk_sekarang is None or sks_sekarang is None:
+        return {"baris": [], "pesan": "Belum ada data nilai", "bisa": False}
+    sks_kini = sks_valid(sks_sekarang)
+    sks_baru = sks_valid(sks_depan)
+    if sks_kini <= 0:
+        return {"baris": [], "pesan": "Belum ada data nilai", "bisa": False}
+    if sks_baru <= 0:
+        return {"baris": [],
+                "pesan": "SKS semester depan harus lebih dari 0 agar skenario bisa dihitung.",
+                "bisa": False}
+
+    daftar_ip = list(IP_SKENARIO_BAKU)
+    if ip_skenario is not None:
+        try:
+            ip_sendiri = max(0.0, min(4.0, float(ip_skenario)))
+        except (TypeError, ValueError):
+            ip_sendiri = None
+        if ip_sendiri is not None:
+            daftar_ip.append(ip_sendiri)
+
+    baris = []
+    for ip in daftar_ip:
+        ipk_baru = ipk_setelah_semester_depan(ipk_sekarang, sks_kini,
+                                              sks_baru, ip)
+        baris.append({
+            "ip": ip,
+            "ipk": ipk_baru,
+            "ipk_2": format_angka(ipk_baru, 2),
+        })
+    return {"baris": baris, "pesan": "", "bisa": True}
+
+
+def format_ip_dua_desimal(nilai: float | None) -> str:
+    """Format IP/angka skenario dengan tepat 2 desimal (None menjadi '-')."""
+    if nilai is None:
+        return NILAI_KOSONG
+    try:
+        return f"{float(nilai):.2f}"
+    except (TypeError, ValueError):
+        return NILAI_KOSONG

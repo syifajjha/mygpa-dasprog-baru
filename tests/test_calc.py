@@ -560,3 +560,83 @@ def test_format_perubahan_tanda():
     assert calc.format_perubahan(-0.5) == "-0.50"
     assert calc.format_perubahan(0.0) == "0.00"
     assert calc.format_perubahan(None) == "-"
+
+
+# ---------------------------------------------------------------------------
+# 9) SKENARIO SEMESTER DEPAN
+# ---------------------------------------------------------------------------
+def test_parse_angka_desimal_koma_dan_titik():
+    """Menerima koma maupun titik sebagai pemisah desimal."""
+    assert calc.parse_angka_desimal("3,80") == pytest.approx(3.80)
+    assert calc.parse_angka_desimal("3.80") == pytest.approx(3.80)
+    assert calc.parse_angka_desimal(" 3,5 ") == pytest.approx(3.5)
+    assert calc.parse_angka_desimal("3") == pytest.approx(3.0)
+    assert calc.parse_angka_desimal("") == 0.0
+    assert calc.parse_angka_desimal("abc") == 0.0
+    assert calc.parse_angka_desimal("1,2,3") == 0.0
+    assert calc.parse_angka_desimal(3.75) == pytest.approx(3.75)
+
+
+def test_ipk_setelah_semester_depan_contoh_3_16():
+    """Kasus wajib: IPK 3.56, 8 SKS, 20 SKS depan, IP 3.00 → 3.16."""
+    hasil = calc.ipk_setelah_semester_depan(3.56, 8, 20, 3.00)
+    # (3.56*8 + 3.00*20) / 28 = 88.48/28 = 3.16
+    assert hasil == pytest.approx(3.16, abs=1e-9)
+    assert f"{hasil:.2f}" == "3.16"
+
+
+def test_ipk_setelah_semester_depan_ip_4():
+    """IP 4.00 menaikkan IPK; rumus sama dengan ipk_maksimum."""
+    hasil = calc.ipk_setelah_semester_depan(3.0, 10, 10, 4.0)
+    assert hasil == pytest.approx((3.0 * 10 + 4.0 * 10) / 20)
+    assert hasil == pytest.approx(calc.ipk_maksimum(10, 30, 10, 4.0))
+
+
+def test_ipk_setelah_semester_depan_tanpa_data():
+    """Data kosong / SKS semester depan 0 → None (pembagian nol ditangani)."""
+    assert calc.ipk_setelah_semester_depan(None, 8, 20, 3.0) is None
+    assert calc.ipk_setelah_semester_depan(3.56, None, 20, 3.0) is None
+    assert calc.ipk_setelah_semester_depan(3.56, 8, 0, 3.0) is None
+    assert calc.ipk_setelah_semester_depan(3.56, 8, -5, 3.0) is None
+    assert calc.ipk_setelah_semester_depan(3.56, 8, 20, None) is None
+    assert calc.ipk_setelah_semester_depan(0.0, 0, 0, 3.0) is None
+
+
+def test_tabel_skenario_semester_depan():
+    """Tabel berisi 3.00, 3.50, 4.00 + baris IP sendiri, 2 desimal."""
+    hasil = calc.tabel_skenario_semester_depan(3.56, 8, 20, 3.80)
+    assert hasil["bisa"] is True
+    ips = [b["ip"] for b in hasil["baris"]]
+    assert ips == [3.00, 3.50, 4.00, 3.80]
+    # Baris 3.00 → 3.16 (kasus wajib)
+    assert hasil["baris"][0]["ipk_2"] == "3.16"
+    # Semua tampil 2 desimal
+    for b in hasil["baris"]:
+        assert len(b["ipk_2"].split(".")[1]) == 2
+    assert hasil["baris"][2]["ipk_2"] == f"{(3.56 * 8 + 4 * 20) / 28:.2f}"
+
+
+def test_tabel_skenario_tanpa_data_dan_sks_nol():
+    """Data kosong → 'Belum ada data nilai'; SKS depan 0 → pesan jelas."""
+    kosong = calc.tabel_skenario_semester_depan(None, None, 20, 3.5)
+    assert kosong["bisa"] is False
+    assert kosong["pesan"] == "Belum ada data nilai"
+    assert kosong["baris"] == []
+
+    nol = calc.tabel_skenario_semester_depan(3.56, 8, 0, 3.5)
+    assert nol["bisa"] is False
+    assert "SKS semester depan" in nol["pesan"]
+    assert nol["baris"] == []
+
+
+def test_tabel_skenario_tanpa_ip_sendiri():
+    """Bila IP skenario sendiri tidak diisi, hanya 3 baris baku yang tampil."""
+    hasil = calc.tabel_skenario_semester_depan(3.56, 8, 20, None)
+    assert [b["ip"] for b in hasil["baris"]] == [3.00, 3.50, 4.00]
+
+
+def test_format_ip_dua_desimal():
+    """Format angka skenario selalu 2 desimal; None → '-'."""
+    assert calc.format_ip_dua_desimal(3.0) == "3.00"
+    assert calc.format_ip_dua_desimal(3.5) == "3.50"
+    assert calc.format_ip_dua_desimal(None) == "-"

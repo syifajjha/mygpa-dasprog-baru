@@ -1118,6 +1118,60 @@ def hal_simulasi() -> None:
                "Data simulasi tidak disimpan ke database.")
 
 
+def hal_skenario() -> None:
+    """Halaman Skenario Semester Depan."""
+    st.title("📊 Skenario Semester Depan")
+    st.caption("IPK dan total SKS saat ini diambil dari data tersimpan. Hasil "
+               "ini hanya simulasi.")
+
+    # Ambil data dari SQLite lewat db.py (tidak query langsung di sini).
+    skala = db.ambil_pengaturan()["skala"]
+    cum = calc.ipk_kumulatif(db.ambil_semua_data(), skala)
+
+    # Ringkasan data saat ini (hanya baca, tidak bisa diubah di sini).
+    st.subheader("Data saat ini")
+    k1, k2 = st.columns(2)
+    k1.metric("IPK kumulatif sekarang", calc.format_angka(cum["ipk"], 2))
+    k2.metric("Total SKS yang sudah dinilai", f"{cum['total_sks']:g}")
+
+    if cum["ipk"] is None or cum["total_sks"] <= 0:
+        st.info("Belum ada data nilai")
+        return
+
+    st.subheader("Atur skenario")
+    c1, c2 = st.columns(2)
+    sks_depan = c1.number_input("SKS semester depan", min_value=1, max_value=30,
+                                value=20, step=1, key="skn_sks_depan")
+    ip_teks = c2.text_input("IP skenario sendiri (0.00–4.00)", value="",
+                            placeholder="mis. 3,80 atau 3.80",
+                            key="skn_ip_sendiri")
+    ip_sendiri = calc.parse_angka_desimal(ip_teks, default=0.0)
+    # Batasi ke rentang 0.00–4.00 sesuai ketentuan.
+    if ip_teks.strip() == "":
+        ip_skenario = None
+    else:
+        ip_skenario = max(0.0, min(4.0, ip_sendiri))
+        if ip_sendiri > 4.0 or ip_sendiri < 0.0:
+            st.warning("IP skenario dibatasi ke rentang 0.00–4.00.")
+
+    hasil = calc.tabel_skenario_semester_depan(
+        cum["ipk"], cum["total_sks"], sks_depan, ip_skenario)
+
+    st.subheader("Tabel skenario")
+    if not hasil["bisa"]:
+        st.warning(hasil["pesan"])
+        return
+
+    df = pd.DataFrame([{
+        "Jika IP semester depan": calc.format_ip_dua_desimal(b["ip"]),
+        "IPK menjadi": b["ipk_2"],
+    } for b in hasil["baris"]])
+    st.dataframe(df, hide_index=True, width="stretch")
+    st.caption("Baris 3.00, 3.50, dan 4.00 selalu ditampilkan; baris terakhir "
+               "memakai IP skenario yang kamu isi. Semua angka 2 desimal. "
+               "Data skenario tidak disimpan ke database.")
+
+
 def hal_target() -> None:
     _halaman_segera("🎯 Target Saya")
 
@@ -1144,6 +1198,7 @@ GRUP_MENU = {
     ],
     "Rencana": [
         ("🧪 Simulasi What-if", hal_simulasi),
+        ("📊 Skenario Semester Depan", hal_skenario),
         ("🎯 Target Saya", hal_target),
         ("🗓️ Rencana Semester", hal_rencana),
         ("📊 Statistik Nilai", hal_statistik),
@@ -1163,6 +1218,7 @@ SLUG_HALAMAN = {
     "🎓 IPK Kumulatif": "ipk-kumulatif",
     "🧮 Nilai Akhir": "nilai-akhir",
     "🧪 Simulasi What-if": "simulasi-what-if",
+    "📊 Skenario Semester Depan": "skenario-semester-depan",
     "🎯 Target Saya": "target-saya",
     "🗓️ Rencana Semester": "rencana-semester",
     "📊 Statistik Nilai": "statistik-nilai",
