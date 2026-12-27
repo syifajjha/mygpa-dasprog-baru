@@ -922,3 +922,102 @@ def test_persen_progres():
     assert calc.persen_progres(None, 4.0) == 0.0
     assert calc.persen_progres(2.0, None) is None
     assert calc.persen_progres(2.0, 0) is None
+
+
+# ---------------------------------------------------------------------------
+# 13) STATISTIK NILAI
+# ---------------------------------------------------------------------------
+def test_sebaran_sks_per_huruf():
+    """Sebaran jumlah SKS per huruf; nilai '-' diabaikan."""
+    mk = [
+        {"nama": "A1", "sks": 3, "nilai": "A"},
+        {"nama": "A2", "sks": 2, "nilai": "A"},
+        {"nama": "B1", "sks": 4, "nilai": "B"},
+        {"nama": "Kosong", "sks": 5, "nilai": "-"},
+    ]
+    hasil = calc.sebaran_sks_per_huruf(mk, SKALA)
+    assert hasil["sks_per_huruf"]["A"] == 5
+    assert hasil["sks_per_huruf"]["B"] == 4
+    assert hasil["sks_per_huruf"]["C"] == 0
+    assert hasil["total_sks"] == 9
+    assert hasil["jumlah_mk"] == 3
+    assert hasil["ada_data"] is True
+
+
+def test_sebaran_tanpa_nilai():
+    """Semester tanpa nilai → ada_data False, semua 0 (tanpa error)."""
+    hasil = calc.sebaran_sks_per_huruf([{"nama": "X", "sks": 3, "nilai": "-"}], SKALA)
+    assert hasil["ada_data"] is False
+    assert hasil["total_sks"] == 0
+    assert hasil["jumlah_mk"] == 0
+
+
+def test_kontribusi_mata_kuliah_jumlah_100_persen():
+    """Jumlah seluruh kontribusi mata kuliah harus 100%."""
+    mk = [
+        {"nama": "Algoritma", "sks": 3, "nilai": "A"},   # mutu 12
+        {"nama": "Matematika", "sks": 2, "nilai": "B"},  # mutu 6
+        {"nama": "Fisika", "sks": 1, "nilai": "C"},      # mutu 2
+    ]
+    rows = calc.kontribusi_mata_kuliah(mk, SKALA)
+    total = sum(r["kontribusi"] for r in rows)
+    assert total == pytest.approx(100.0)
+    # Urut dari kontribusi terbesar
+    assert [r["mata_kuliah"] for r in rows] == ["Algoritma", "Matematika", "Fisika"]
+    assert rows[0]["mutu"] == pytest.approx(12)
+    assert rows[0]["kontribusi"] == pytest.approx(60.0)
+
+
+def test_kontribusi_abaikan_nilai_kosong():
+    """Mata kuliah bernilai '-' tidak ikut dihitung kontribusinya."""
+    mk = [
+        {"nama": "Algoritma", "sks": 3, "nilai": "A"},
+        {"nama": "Kosong", "sks": 5, "nilai": "-"},
+    ]
+    rows = calc.kontribusi_mata_kuliah(mk, SKALA)
+    assert len(rows) == 1
+    assert rows[0]["mata_kuliah"] == "Algoritma"
+    assert rows[0]["kontribusi"] == pytest.approx(100.0)
+
+
+def test_kontribusi_tanpa_nilai_tidak_pembagian_nol():
+    """Semester tanpa nilai → daftar kosong, bukan ZeroDivisionError."""
+    rows = calc.kontribusi_mata_kuliah(
+        [{"nama": "X", "sks": 3, "nilai": "-"}], SKALA)
+    assert rows == []
+    assert calc.kontribusi_mata_kuliah([], SKALA) == []
+
+
+def test_dampak_naik_satu_tingkat():
+    """Dampak kenaikan satu tingkat diurutkan dari terbesar; yang sudah A tidak masuk."""
+    mk = [
+        {"nama": "Algoritma", "sks": 3, "nilai": "B"},   # B→BC? urut E,D,C,BC,B,AB,A → B→AB
+        {"nama": "Matematika", "sks": 2, "nilai": "A"},  # sudah A → tidak masuk
+        {"nama": "Fisika", "sks": 4, "nilai": "C"},      # C→BC
+        {"nama": "Kosong", "sks": 5, "nilai": "-"},      # diabaikan
+    ]
+    rows = calc.dampak_naik_satu_tingkat(mk, SKALA)
+    nama = [r["mata_kuliah"] for r in rows]
+    assert "Matematika" not in nama
+    assert "Kosong" not in nama
+    assert set(nama) == {"Algoritma", "Fisika"}
+    # Algoritma 3 SKS B(3)→AB(3.5): 3*0.5/9 = 0.1667
+    # Fisika 4 SKS C(2)→BC(2.5): 4*0.5/9 = 0.2222 (terbesar)
+    assert rows[0]["mata_kuliah"] == "Fisika"
+    assert rows[0]["huruf_berikutnya"] == "BC"
+    assert rows[0]["kenaikan_ip"] == pytest.approx(4 * 0.5 / 9)
+    assert rows[1]["mata_kuliah"] == "Algoritma"
+    assert rows[1]["huruf_berikutnya"] == "AB"
+
+
+def test_dampak_semua_sudah_a():
+    """Semua mata kuliah sudah A → daftar dampak kosong."""
+    mk = [{"nama": "A1", "sks": 3, "nilai": "A"},
+          {"nama": "A2", "sks": 2, "nilai": "A"}]
+    assert calc.dampak_naik_satu_tingkat(mk, SKALA) == []
+
+
+def test_dampak_tanpa_nilai_tidak_pembagian_nol():
+    """Semester tanpa nilai atau kosong → daftar kosong, tanpa error."""
+    assert calc.dampak_naik_satu_tingkat([{"nama": "X", "sks": 3, "nilai": "-"}], SKALA) == []
+    assert calc.dampak_naik_satu_tingkat([], SKALA) == []

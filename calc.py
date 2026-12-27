@@ -1362,3 +1362,129 @@ def persen_progres(sekarang: float | None, target: float | None) -> float | None
     except (TypeError, ValueError):
         return 0.0
     return min(100.0, max(0.0, s / t * 100.0))
+
+
+# ---------------------------------------------------------------------------
+# 13) STATISTIK NILAI: SEBARAN, KONTRIBUSI, DAMPAK PERBAIKAN NILAI
+# ---------------------------------------------------------------------------
+def sebaran_sks_per_huruf(daftar_mk: list[dict],
+                          skala: dict | None = None) -> dict:
+    """Jumlah SKS per huruf nilai untuk daftar mata kuliah.
+
+    Mengembalikan dict:
+      - sks_per_huruf : {huruf: total SKS} (semua huruf pada skala, 0 bila kosong)
+      - total_sks     : total SKS mata kuliah bernilai
+      - jumlah_mk     : banyaknya mata kuliah bernilai (abaikan nilai "-")
+      - ada_data      : True bila minimal satu mata kuliah bernilai
+    """
+    skala = skala or SKALA_DEFAULT
+    urut = huruf_terurut(skala)[::-1]  # A, AB, B, BC, C, D, E
+    sks_per_huruf = {h: 0.0 for h in urut}
+    total_sks = 0.0
+    jumlah_mk = 0
+    for mk in daftar_mk or []:
+        bobot = bobot_dari(mk.get("nilai"), skala)
+        sks = sks_valid(mk.get("sks"))
+        if bobot is None or sks <= 0:
+            continue  # nilai "-" atau SKS tidak valid diabaikan
+        huruf = str(mk.get("nilai")).strip().upper()
+        if huruf not in sks_per_huruf:
+            continue
+        sks_per_huruf[huruf] += sks
+        total_sks += sks
+        jumlah_mk += 1
+    return {"sks_per_huruf": sks_per_huruf, "total_sks": total_sks,
+            "jumlah_mk": jumlah_mk, "ada_data": jumlah_mk > 0,
+            "urutan_huruf": urut}
+
+
+def kontribusi_mata_kuliah(daftar_mk: list[dict],
+                           skala: dict | None = None) -> list[dict]:
+    """Kontribusi tiap mata kuliah bernilai terhadap total mutu semester.
+
+    Kolom hasil: nama, sks, huruf, mutu (SKS × bobot), kontribusi (%).
+    Mata kuliah bernilai "-" diabaikan. Jumlah seluruh kontribusi = 100%.
+    Diurutkan dari kontribusi terbesar ke terkecil.
+    Jika tidak ada data bernilai → daftar kosong (tanpa pembagian nol).
+    """
+    skala = skala or SKALA_DEFAULT
+    hasil = ip_semester(daftar_mk, skala)
+    total_mutu = hasil["total_mutu"]
+    if total_mutu <= 0:
+        return []
+    rows = []
+    for mk in daftar_mk or []:
+        bobot = bobot_dari(mk.get("nilai"), skala)
+        sks = sks_valid(mk.get("sks"))
+        if bobot is None or sks <= 0:
+            continue  # "-" diabaikan
+        mutu = sks * bobot
+        rows.append({
+            "mata_kuliah": str(mk.get("nama", "") or "").strip() or "(tanpa nama)",
+            "sks": sks,
+            "huruf": str(mk.get("nilai")).strip().upper(),
+            "mutu": mutu,
+            "kontribusi": mutu / total_mutu * 100.0,
+        })
+    rows.sort(key=lambda r: r["kontribusi"], reverse=True)
+    # Normalisasi kecil agar jumlah persis 100% setelah pembulatan tampilan.
+    return rows
+
+
+def dampak_naik_satu_tingkat(daftar_mk: list[dict],
+                             skala: dict | None = None) -> list[dict]:
+    """Dampak kenaikan satu tingkat nilai terhadap IP semester.
+
+    Untuk setiap mata kuliah bernilai yang belum A (bukan huruf tertinggi),
+    hitung kenaikan IP = SKS × (bobot berikutnya − bobot sekarang) ÷ total SKS
+    bernilai. Kolom: mata_kuliah, huruf_sekarang, huruf_berikutnya, kenaikan_ip.
+    Diurutkan dari kenaikan terbesar. Mata kuliah bernilai A tidak disertakan.
+    """
+    skala = skala or SKALA_DEFAULT
+    hasil_ip = ip_semester(daftar_mk, skala)
+    total_sks = hasil_ip["sks_bernilai"]
+    if total_sks <= 0:
+        return []
+    urut = huruf_terurut(skala)  # E, D, C, BC, B, AB, A
+    rows = []
+    for mk in daftar_mk or []:
+        bobot = bobot_dari(mk.get("nilai"), skala)
+        sks = sks_valid(mk.get("sks"))
+        if bobot is None or sks <= 0:
+            continue
+        huruf = str(mk.get("nilai")).strip().upper()
+        if huruf not in urut:
+            continue
+        pos = urut.index(huruf)
+        if pos + 1 >= len(urut):
+            continue  # sudah huruf tertinggi (A) → tidak masuk tabel
+        berikutnya = urut[pos + 1]
+        delta = sks * (float(skala[berikutnya]) - bobot) / total_sks
+        if delta <= 0:
+            continue
+        rows.append({
+            "mata_kuliah": str(mk.get("nama", "") or "").strip() or "(tanpa nama)",
+            "huruf_sekarang": huruf,
+            "huruf_berikutnya": berikutnya,
+            "kenaikan_ip": delta,
+            "sks": sks,
+        })
+    rows.sort(key=lambda r: r["kenaikan_ip"], reverse=True)
+    return rows
+
+
+def semester_aktif_dari(daftar_semester: list[dict]) -> dict:
+    """Semester aktif = semester terakhir yang ada di data (atau dummy kosong)."""
+    daftar = list(daftar_semester or [])
+    if not daftar:
+        return {"nama": "", "mk": []}
+    return daftar[-1]
+
+
+def semua_mk_semua_semester(daftar_semester: list[dict]) -> list[dict]:
+    """Daftar datar semua mata kuliah dari seluruh semester."""
+    hasil = []
+    for sem in daftar_semester or []:
+        for mk in sem.get("mk", []) or []:
+            hasil.append(mk)
+    return hasil

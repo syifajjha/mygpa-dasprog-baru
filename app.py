@@ -1509,7 +1509,101 @@ def hal_target() -> None:
 
 
 def hal_statistik() -> None:
-    _halaman_segera("📊 Statistik Nilai")
+    """Halaman Statistik Nilai: sebaran, kontribusi, dampak perbaikan."""
+    st.title("📊 Statistik Nilai")
+    st.caption("Lihat pola nilai dari data yang tersimpan: sebaran huruf, "
+               "kontribusi tiap mata kuliah, dan dampak perbaikan nilai.")
+
+    # Data & skala hanya lewat db.py.
+    skala = db.ambil_pengaturan()["skala"]
+    data_semester = db.ambil_semua_data()
+    aktif = calc.semester_aktif_dari(data_semester)
+    mk_aktif = aktif.get("mk", []) or []
+    mk_semua = calc.semua_mk_semua_semester(data_semester)
+
+    tab1, tab2, tab3 = st.tabs(
+        ["Sebaran Nilai", "Kontribusi Mata Kuliah", "Dampak Perbaikan Nilai"])
+
+    # --------------------------------------------------------------
+    # 1) Sebaran Nilai (Altair)
+    # --------------------------------------------------------------
+    with tab1:
+        st.subheader("Sebaran Nilai")
+        cakupan = st.radio("Cakupan", ["Semester aktif", "Semua semester"],
+                           horizontal=True, key="stat_cakupan")
+        pool = mk_aktif if cakupan == "Semester aktif" else mk_semua
+        sebaran = calc.sebaran_sks_per_huruf(pool, skala)
+        if not sebaran["ada_data"]:
+            st.info("Belum ada data nilai")
+        else:
+            urutan = sebaran["urutan_huruf"]  # A, AB, B, ...
+            df_sebaran = pd.DataFrame({
+                "Huruf": urutan,
+                "SKS": [sebaran["sks_per_huruf"].get(h, 0) for h in urutan],
+            })
+            grafik = (
+                alt.Chart(df_sebaran)
+                .mark_bar(color="#1e88e5")
+                .encode(
+                    x=alt.X("Huruf:N", sort=urutan, title="Huruf nilai"),
+                    y=alt.Y("SKS:Q", title="Jumlah SKS"),
+                    tooltip=["Huruf", "SKS"],
+                )
+                .properties(height=320)
+            )
+            st.altair_chart(grafik, use_container_width=True)
+            k1, k2 = st.columns(2)
+            k1.metric("Total SKS bernilai", f"{sebaran['total_sks']:g}")
+            k2.metric("Jumlah mata kuliah bernilai", sebaran["jumlah_mk"])
+            st.caption(f"Cakupan: {cakupan.lower()} · semester aktif: "
+                       f"{aktif.get('nama') or '-'}")
+
+    # --------------------------------------------------------------
+    # 2) Kontribusi Mata Kuliah
+    # --------------------------------------------------------------
+    with tab2:
+        st.subheader("Kontribusi Mata Kuliah")
+        st.caption(f"Semester aktif: **{aktif.get('nama') or '-'}**. Kontribusi "
+                   "dihitung dari total mutu semester aktif; jumlah seluruh "
+                   "kontribusi 100%. Nilai '-' tidak dihitung.")
+        rows = calc.kontribusi_mata_kuliah(mk_aktif, skala)
+        if not rows:
+            st.info("Belum ada data nilai di semester aktif.")
+        else:
+            df_kont = pd.DataFrame([{
+                "Mata kuliah": r["mata_kuliah"],
+                "SKS": f"{r['sks']:g}",
+                "Huruf": r["huruf"],
+                "Mutu (SKS × bobot)": calc.format_angka(r["mutu"], 2),
+                "Kontribusi (%)": f"{r['kontribusi']:.2f}%",
+            } for r in rows])
+            st.dataframe(df_kont, hide_index=True, width="stretch")
+            st.caption(f"Total kontribusi: "
+                       f"{sum(r['kontribusi'] for r in rows):.2f}%")
+
+    # --------------------------------------------------------------
+    # 3) Dampak Perbaikan Nilai
+    # --------------------------------------------------------------
+    with tab3:
+        st.subheader("Dampak Perbaikan Nilai")
+        st.caption("Kenaikan IP semester aktif jika nilai naik satu tingkat "
+                   "pada skala yang tersimpan di Pengaturan. Diurutkan dari "
+                   "kenaikan terbesar.")
+        dampak = calc.dampak_naik_satu_tingkat(mk_aktif, skala)
+        if not mk_aktif or all(
+                calc.bobot_dari(mk.get("nilai"), skala) is None
+                for mk in mk_aktif):
+            st.info("Belum ada data nilai di semester aktif.")
+        elif not dampak:
+            st.info("Semua mata kuliah di semester ini sudah A")
+        else:
+            df_dampak = pd.DataFrame([{
+                "Mata kuliah": r["mata_kuliah"],
+                "Huruf sekarang": r["huruf_sekarang"],
+                "Huruf berikutnya": r["huruf_berikutnya"],
+                "Kenaikan IP": f"+{r['kenaikan_ip']:.3f}",
+            } for r in dampak])
+            st.dataframe(df_dampak, hide_index=True, width="stretch")
 
 
 # Definisi halaman per grup. Kunci = label grup, nilai = list (judul, fungsi).
