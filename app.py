@@ -14,6 +14,7 @@ Jalankan: streamlit run app.py
 from __future__ import annotations
 
 import json
+import os
 
 import altair as alt
 import pandas as pd
@@ -35,6 +36,20 @@ st.set_page_config(
 db.siapkan_database()
 # Tabel setelan studi/dashboard (target SKS kelulusan, preferensi tampilan).
 db.siapkan_tabel_studi()
+
+# ---------------------------------------------------------------------------
+# BANNER HEADER
+# ---------------------------------------------------------------------------
+# Gambar banner tampil paling atas di semua halaman. Path dibentuk dari
+# lokasi app.py supaya tetap benar saat dijalankan dari folder lain.
+HEADER_IMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "banner.jpeg")
+
+
+def tampilkan_header() -> None:
+    """Menampilkan gambar banner di bagian paling atas halaman."""
+    if os.path.exists(HEADER_IMAGE):
+        st.image(HEADER_IMAGE, use_container_width=True)
 
 # ---------------------------------------------------------------------------
 # TEMA WARNA CERAH & PENGATURAN JARAK (CSS)
@@ -1116,6 +1131,8 @@ halaman_aktif = st.navigation(
      for nama, daftar in GRUP_MENU.items()},
     position="hidden",
 )
+
+tampilkan_header()
 
 st.title("🎓 MyGPA")
 st.caption("Kalkulator IP & IPK — data tersimpan otomatis di SQLite.")
