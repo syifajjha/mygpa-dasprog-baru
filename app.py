@@ -40,6 +40,8 @@ db.siapkan_tabel_studi()
 db.siapkan_tabel_rencana()
 # Tabel batas beban SKS (default 24 & 20 SKS, via db.py).
 db.siapkan_tabel_batas_sks()
+# Kolom target di tabel pengaturan yang sudah ada (bukan tabel baru).
+db.siapkan_kolom_target()
 
 # ---------------------------------------------------------------------------
 # BANNER HEADER
@@ -1215,159 +1217,295 @@ def hal_ulang_nilai() -> None:
                        f"{hasil['nilai_lama'] or '-'}). Data tidak diubah.")
 
 
+def _input_desimal_persen(label: str, nilai_awal, kunci: str):
+    """Input angka desimal 0.00–4.00 yang menerima titik maupun koma.
+
+    Memakai text_input + calc.parse_angka_desimal agar pengguna bisa mengetik
+    "3,50" ataupun "3.50" (number_input bisa menolak koma).
+    """
+    teks_awal = "" if nilai_awal is None else f"{float(nilai_awal):.2f}"
+    teks = st.text_input(label, value=teks_awal, key=kunci,
+                         placeholder="mis. 3,50 atau 3.50")
+    if teks.strip() == "":
+        return None
+    angka = calc.parse_angka_desimal(teks, default=0.0)
+    angka = max(0.0, min(4.0, angka))
+    return angka
+
+
 def hal_target() -> None:
-    _halaman_segera("🎯 Target Saya")
+    """Halaman Target Saya — target IP, IPK, predikat, dan perkiraan semester."""
+    st.title("🎯 Target Saya")
+    st.caption("Pantau target IP dan IPK, lihat syarat predikat, dan perkirakan "
+               "berapa semester lagi dibutuhkan. Semua angka dihitung dari data "
+               "nilai yang tersimpan.")
 
-
-def _tabel_rencana_awal() -> pd.DataFrame:
-    """Tabel awal Rencana Semester: 3 baris kosong."""
-    return pd.DataFrame([
-        {calc.KOLOM_RENCANA_NAMA: "", calc.KOLOM_RENCANA_SKS: None,
-         calc.KOLOM_RENCANA_NILAI: calc.NILAI_KOSONG}
-        for _ in range(3)
-    ])
-
-
-def hal_rencana() -> None:
-    """Halaman Rencana Semester: rencana mata kuliah semester depan."""
-    st.title("🗓️ Rencana Semester")
-    st.caption("Rancang mata kuliah semester depan. Rencana ini tidak mengubah "
-               "data nilai yang sudah ada.")
-
-    # Skala & data tersimpan lewat db.py.
+    # Semua data, skala, dan syarat predikat diambil lewat db.py.
     skala = db.ambil_pengaturan()["skala"]
     data_semester = db.ambil_semua_data()
-    opsi = opsi_nilai(skala)  # '-', A, AB, B, BC, C, D, E
-
-    # Batas beban SKS diambil lewat db.py (default 24 & 20 SKS).
+    setelan = db.ambil_setelan_studi()
+    profil = db.ambil_profil()
+    target_db = db.ambil_target()
     batas = db.ambil_batas_beban()
     batas_maks = float(batas["batas_maks"])
     batas_normal = float(batas["batas_normal"])
 
-    # ------------------------------------------------------------------
-    # Tabel rencana mata kuliah (disimpan di tabel rencana_semester)
-    # ------------------------------------------------------------------
-    rencana_db = db.ambil_rencana()
-    if rencana_db:
-        df_awal = pd.DataFrame([
-            {calc.KOLOM_RENCANA_NAMA: r["nama"],
-             calc.KOLOM_RENCANA_SKS: (int(r["sks"]) if r["sks"] % 1 == 0 else r["sks"]),
-             calc.KOLOM_RENCANA_NILAI: r["target_nilai"]}
-            for r in rencana_db
-        ])
-    else:
-        df_awal = _tabel_rencana_awal()
+    cum = calc.ipk_kumulatif(data_semester, skala)
+    ipk_kini = cum["ipk"]
+    total_sks = cum["total_sks"]
+    total_mutu = cum["total_mutu"]
 
-    df_edit = st.data_editor(
-        df_awal,
-        num_rows="dynamic",
-        hide_index=True,
-        width="stretch",
-        key=f"rencana_data_editor_{st.session_state.get('rencana_reset', 0)}",
-        column_config={
-            calc.KOLOM_RENCANA_NAMA: st.column_config.TextColumn(
-                "Nama mata kuliah"),
-            calc.KOLOM_RENCANA_SKS: st.column_config.NumberColumn(
-                "SKS", min_value=1, max_value=6, step=1),
-            calc.KOLOM_RENCANA_NILAI: st.column_config.SelectboxColumn(
-                "Target nilai", options=opsi),
-        },
-    )
-    # Simpan perubahan tabel rencana ke SQLite (tabel rencana_semester saja).
-    baris_rencana = []
-    for _, r in df_edit.fillna("").iterrows():
-        nama = str(r.get(calc.KOLOM_RENCANA_NAMA, "") or "").strip()
-        try:
-            sks = float(r.get(calc.KOLOM_RENCANA_SKS, 0) or 0)
-        except (TypeError, ValueError):
-            sks = 0.0
-        nilai = str(r.get(calc.KOLOM_RENCANA_NILAI, "") or calc.NILAI_KOSONG).strip().upper()
-        if nilai == "":
-            nilai = calc.NILAI_KOSONG
-        if not nama and sks == 0:
-            continue
-        baris_rencana.append({"nama": nama, "sks": sks, "target_nilai": nilai})
-    data_db = [{"nama": r["nama"], "sks": float(r["sks"]),
-                "target_nilai": r["target_nilai"]} for r in rencana_db]
-    if baris_rencana != data_db:
-        db.ganti_rencana(baris_rencana)
+    # Semester aktif = semester terakhir di data; beban SKS-nya dihitung.
+    aktif = data_semester[-1] if data_semester else {"nama": "", "mk": []}
+    mk_aktif = aktif.get("mk", []) or []
+    ip_aktif = calc.ip_semester(mk_aktif, skala)["ip"]
+    semester_ditempuh = calc.jumlah_semester_ditempuh(data_semester)
 
-    # Tombol kosongkan rencana.
-    if st.button("🧹 Kosongkan rencana"):
-        db.kosongkan_rencana()
-        st.session_state["proyeksi_rows"] = []
-        st.session_state["rencana_reset"] = int(st.session_state.get("rencana_reset", 0)) + 1
-        st.rerun()
+    # Nilai target tersimpan (dari Pengaturan) atau default tampilan.
+    target_ip_awal = target_db["target_ip"]
+    target_ipk_awal = target_db["target_ipk"] if target_db["target_ipk"] is not None else profil["target_ipk"]
+    target_predikat = target_db["target_predikat"] or ""
+    target_sem_awal = target_db["target_semester"]
+    syarat_predikat = target_db["syarat_predikat"] or db.SYARAT_PREDIKAT_DEFAULT
+
+    # Pisahkan lima bagian ke dalam tab (sesuai permintaan).
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+        "Ringkasan Target", "Target IP Semester", "Target IPK dan Maksimum",
+        "Syarat Predikat dan Kelulusan", "Perkiraan Jangka Panjang",
+    ])
 
     # ------------------------------------------------------------------
-    # Hasil: total SKS, IP rencana, status beban SKS
+    # 1) Ringkasan Target
     # ------------------------------------------------------------------
-    st.subheader("Hasil rencana")
-    baris_valid = calc.baris_rencana_valid(baris_rencana, skala)
-    total_sks = sum(b["sks"] for b in baris_rencana)
-    hasil_ip = calc.ip_semester(baris_valid, skala)
-    status = calc.status_beban_sks(total_sks, batas_maks, batas_normal)
+    with tab1:
+        st.subheader("Ringkasan Target")
+        st.caption("Progres tiap target. Persentase dibatasi 0–100%.")
 
-    k1, k2, k3 = st.columns(3)
-    k1.metric("Total SKS rencana", f"{total_sks:g}")
-    if hasil_ip["ip"] is None:
-        k2.metric("IP rencana", "-")
-    else:
-        k2.metric("IP rencana", calc.format_angka(hasil_ip["ip"], 2))
-    k3.metric("Status beban SKS", status["status"])
-    if hasil_ip["ip"] is None:
-        st.caption("Isi minimal satu mata kuliah dengan target nilai.")
-    st.caption(f"Batas maksimum {status['batas']:g} SKS, batas normal "
-               f"{status['batas_normal']:g} SKS. Sesuaikan batas dengan aturan "
-               "kampus.")
+        # Target IP semester aktif
+        target_ip = target_ip_awal
+        if target_ip is None:
+            st.markdown("**Target IP semester aktif**")
+            st.info("Belum ditentukan")
+        else:
+            persen = calc.persen_progres(ip_aktif, target_ip)
+            sekarang = calc.format_angka(ip_aktif, 2) if ip_aktif is not None else "-"
+            st.markdown(f"**Target IP semester aktif** — {sekarang} / "
+                        f"{calc.format_angka(target_ip, 2)}")
+            st.progress(min(1.0, max(0.0, (persen or 0) / 100.0)),
+                        text=f"{sekarang} / {calc.format_angka(target_ip, 2)} · "
+                             f"{persen:.0f}%")
+
+        # Target IPK
+        if target_ipk_awal is None or float(target_ipk_awal) <= 0:
+            st.markdown("**Target IPK**")
+            st.info("Belum ditentukan")
+        else:
+            persen = calc.persen_progres(ipk_kini, target_ipk_awal)
+            sekarang = calc.format_angka(ipk_kini, 2) if ipk_kini is not None else "-"
+            st.markdown(f"**Target IPK** — {sekarang} / "
+                        f"{calc.format_angka(target_ipk_awal, 2)}")
+            st.progress(min(1.0, max(0.0, (persen or 0) / 100.0)),
+                        text=f"{sekarang} / {calc.format_angka(target_ipk_awal, 2)} · "
+                             f"{persen:.0f}%")
+
+        # Progres semester lulus
+        if target_sem_awal is None or int(target_sem_awal) <= 0:
+            st.markdown("**Target semester lulus**")
+            st.info("Belum ditentukan")
+        else:
+            persen = calc.persen_progres(semester_ditempuh, target_sem_awal)
+            st.markdown(f"**Target semester lulus** — {semester_ditempuh} / "
+                        f"{int(target_sem_awal)} semester")
+            st.progress(min(1.0, max(0.0, (persen or 0) / 100.0)),
+                        text=f"{semester_ditempuh} / {int(target_sem_awal)} semester · "
+                             f"{persen:.0f}%")
+        st.caption("Atur target IP, IPK, predikat, dan semester lulus di tab "
+                   "Target IP Semester / Target IPK dan Maksimum / Syarat Predikat.")
+
+        # Simpan target dari tab-tab lain (dilakukan di bawah setelah input).
 
     # ------------------------------------------------------------------
-    # Proyeksi IPK multisemester
+    # 2) Target IP Semester
     # ------------------------------------------------------------------
-    st.divider()
-    st.subheader("Proyeksi IPK")
-    st.caption("Tambah semester rencana (label, SKS, target IP 0.00–4.00). "
-               "Proyeksi dimulai dari IPK dan SKS yang sudah ada di data.")
-    if "proyeksi_rows" not in st.session_state:
-        st.session_state["proyeksi_rows"] = []
-    df_awal_proy = pd.DataFrame(
-        st.session_state["proyeksi_rows"] or [{"label": "", "sks": 20, "ip": 3.5}],
-        columns=["label", "sks", "ip"])
-    df_edit_proy = st.data_editor(
-        df_awal_proy,
-        num_rows="dynamic",
-        hide_index=True,
-        width="stretch",
-        key=f"proyeksi_editor_{st.session_state.get('rencana_reset', 0)}",
-        column_config={
-            "label": st.column_config.TextColumn("Label semester"),
-            "sks": st.column_config.NumberColumn("SKS", min_value=0,
-                                                 max_value=30, step=1),
-            "ip": st.column_config.NumberColumn("Target IP", min_value=0.0,
-                                                max_value=4.0, step=0.01,
-                                                format="%.2f"),
-        },
-    )
-    proyeksi_rows = []
-    for _, r in df_edit_proy.fillna("").iterrows():
-        label = str(r.get("label", "") or "").strip()
-        try:
-            sks_p = float(r.get("sks", 0) or 0)
-        except (TypeError, ValueError):
-            sks_p = 0.0
-        try:
-            ip_p = float(r.get("ip", 0) or 0)
-        except (TypeError, ValueError):
-            ip_p = 0.0
-        if label or sks_p or ip_p:
-            proyeksi_rows.append({"label": label, "sks": sks_p, "ip": ip_p})
-    if proyeksi_rows != st.session_state["proyeksi_rows"]:
-        st.session_state["proyeksi_rows"] = proyeksi_rows
+    with tab2:
+        st.subheader("Target IP Semester")
+        target_ip_baru = _input_desimal_persen(
+            "Target IP semester ini (0.00–4.00)", target_ip_awal, "tgt_ip_teks")
+        if target_ip_baru != target_ip_awal:
+            db.simpan_target(target_ip_baru, target_db["target_ipk"],
+                             target_predikat, target_sem_awal)
 
-    tabel = calc.tabel_proyeksi_ipk(data_semester, proyeksi_rows, skala)
-    st.dataframe(pd.DataFrame(tabel), hide_index=True, width="stretch")
-    st.caption("Rencana hanya tersimpan di tabel rencana_semester; data nilai "
-               "dan semester tidak berubah.")
+        target_dipakai = target_ip_baru if target_ip_baru is not None else 3.5
+        hasil_ip = calc.ip_dibutuhkan_sisa(mk_aktif, skala, target_dipakai)
+        if hasil_ip["dibutuhkan"] is None:
+            st.info(hasil_ip["pesan"])
+        else:
+            st.metric("IP yang dibutuhkan rata-rata dari mata kuliah yang belum dinilai",
+                      calc.format_angka(hasil_ip["dibutuhkan"], 2))
+            st.caption(f"SKS belum dinilai: {hasil_ip['sks_belum']:g} SKS")
+            if hasil_ip["huruf_setara"] != calc.NILAI_KOSONG:
+                st.caption(f"Saran huruf setara (skala Pengaturan): "
+                           f"**{hasil_ip['huruf_setara']}**")
+            if hasil_ip["pesan"]:
+                st.caption(hasil_ip["pesan"])
+        st.caption("Nilai '-' di menu IP Semester dianggap belum dinilai. "
+                   "Gunakan titik atau koma untuk angka desimal.")
+
+    # ------------------------------------------------------------------
+    # 3) Target IPK dan Maksimum
+    # ------------------------------------------------------------------
+    with tab3:
+        st.subheader("Target IPK dan Maksimum")
+        c1, c2 = st.columns(2)
+        with c1:
+            target_ipk_baru = _input_desimal_persen(
+                "Target IPK akhir (0.00–4.00)", target_ipk_awal, "tgt_ipk_teks")
+        with c2:
+            sks_depan = st.number_input("SKS yang akan ditempuh", min_value=1,
+                                        max_value=30, value=20, step=1,
+                                        key="tgt_sks_depan")
+        if target_ipk_baru != target_ipk_awal:
+            db.simpan_target(target_db["target_ip"], target_ipk_baru,
+                             target_predikat, target_sem_awal)
+
+        target_ipk_dipakai = target_ipk_baru if target_ipk_baru is not None else 3.5
+        bobot_maks = max(float(v) for v in skala.values()) if skala else 4.0
+        hasil_ipk = calc.hitung_ip_dan_maks(total_sks, total_mutu,
+                                            target_ipk_dipakai, sks_depan,
+                                            bobot_maks)
+        if hasil_ipk["pesan"] == "Isi data nilai dulu":
+            st.info("Isi data nilai dulu")
+        else:
+            k1, k2 = st.columns(2)
+            if hasil_ipk["mungkin"]:
+                k1.metric("IP yang dibutuhkan semester depan",
+                          calc.format_angka(hasil_ipk["ip_dibutuhkan"], 2))
+            else:
+                k1.metric("IP yang dibutuhkan semester depan", ">4.00")
+                st.warning("Target tidak mungkin dicapai semester depan")
+            k2.metric("IPK maksimum yang bisa dicapai",
+                      calc.format_angka(hasil_ipk["ipk_maksimum"], 2))
+            if target_ipk_dipakai is not None and ipk_kini is not None:
+                st.caption(f"IPK sekarang {calc.format_angka(ipk_kini, 2)} · "
+                           f"{total_sks:g} SKS sudah dinilai.")
+        st.caption("Semua hitungan memakai rumus di calc.py.")
+
+    # ------------------------------------------------------------------
+    # 4) Syarat Predikat dan Kelulusan
+    # ------------------------------------------------------------------
+    with tab4:
+        st.subheader("Syarat Predikat dan Kelulusan")
+        nama_predikat = ["Belum ditentukan"] + [
+            str(r.get("predikat", "")) for r in syarat_predikat]
+        idx_pred = 0
+        if target_predikat and target_predikat in nama_predikat:
+            idx_pred = nama_predikat.index(target_predikat)
+        pred_pilih = st.selectbox("Target predikat", nama_predikat,
+                                  index=idx_pred, key="tgt_predikat_pilih")
+        target_predikat_baru = "" if pred_pilih == "Belum ditentukan" else pred_pilih
+        c1, c2 = st.columns(2)
+        with c1:
+            target_sem = st.number_input(
+                "Target semester lulus", min_value=1, max_value=14,
+                value=int(target_sem_awal) if target_sem_awal else 8,
+                step=1, key="tgt_semester_lulus")
+        if (target_predikat_baru != target_predikat
+                or (target_sem_awal is not None and int(target_sem) != int(target_sem_awal))
+                or target_sem_awal is None):
+            db.simpan_target(target_db["target_ip"], target_db["target_ipk"],
+                             target_predikat_baru, int(target_sem))
+            target_sem_awal = int(target_sem)
+
+        rows_pred = calc.cek_predikat(data_semester, skala, syarat_predikat,
+                                      ipk_kini, semester_ditempuh)
+        df_pred = pd.DataFrame([{
+            "Predikat": r["predikat"],
+            "Syarat IPK": f"≥ {r['ipk_min']:.2f}",
+            "Maksimal semester": (f"{r['semester_maks']}" if r["semester_maks"] else "-"),
+            "Status kamu": r["status"],
+        } for r in rows_pred])
+        st.dataframe(df_pred, hide_index=True, width="stretch")
+        st.caption("Syarat tanpa mengulang (Summa Cum Laude) diperiksa dari data "
+                   "mata kuliah yang diulang. Pastikan syarat predikat sesuai "
+                   "peraturan UMS yang berlaku — sesuaikan di bawah bila perlu.")
+
+        with st.expander("Sesuaikan syarat predikat (default Peraturan UMS)"):
+            df_edit = st.data_editor(
+                pd.DataFrame([{
+                    "Predikat": r["predikat"], "Syarat IPK": r["ipk_min"],
+                    "Maksimal semester": r["semester_maks"],
+                    "Tanpa mengulang": bool(r.get("tanpa_mengulang", False)),
+                } for r in syarat_predikat]),
+                num_rows="dynamic", hide_index=True, width="stretch",
+                key="editor_syarat_predikat",
+                column_config={
+                    "Predikat": st.column_config.TextColumn("Predikat"),
+                    "Syarat IPK": st.column_config.NumberColumn(
+                        "Syarat IPK", min_value=0.0, max_value=4.0, step=0.01,
+                        format="%.2f"),
+                    "Maksimal semester": st.column_config.NumberColumn(
+                        "Maksimal semester", min_value=1, max_value=14, step=1),
+                    "Tanpa mengulang": st.column_config.CheckboxColumn(
+                        "Tanpa mengulang"),
+                },
+            )
+            if st.button("💾 Simpan syarat predikat", key="btn_simpan_syarat"):
+                baru = []
+                for _, r in df_edit.fillna("").iterrows():
+                    nama_p = str(r.get("Predikat", "") or "").strip()
+                    if not nama_p:
+                        continue
+                    baru.append({
+                        "predikat": nama_p,
+                        "ipk_min": float(r.get("Syarat IPK", 0) or 0),
+                        "semester_maks": int(r.get("Maksimal semester", 0) or 0),
+                        "tanpa_mengulang": bool(r.get("Tanpa mengulang", False)),
+                    })
+                if baru:
+                    db.simpan_syarat_predikat(baru)
+                    flash("sukses", "Syarat predikat disimpan.")
+                    st.rerun()
+
+        if target_sem_awal:
+            sisa = max(0, int(target_sem_awal) - semester_ditempuh)
+            if sisa > 0:
+                st.info(f"Sisa {sisa} semester lagi menuju target lulus")
+            else:
+                st.success("Semester ditempuh sudah mencapai target lulus")
+
+    # ------------------------------------------------------------------
+    # 5) Perkiraan Jangka Panjang
+    # ------------------------------------------------------------------
+    with tab5:
+        st.subheader("Perkiraan Jangka Panjang")
+        c1, c2 = st.columns(2)
+        with c1:
+            asumsi_ip = _input_desimal_persen(
+                "Asumsi IP rata-rata per semester (0.00–4.00)", 3.5, "tgt_asumsi_ip")
+        with c2:
+            sks_per = st.number_input("SKS per semester", min_value=1,
+                                      max_value=30, value=20, step=1,
+                                      key="tgt_sks_per_semester")
+        bobot_maks = max(float(v) for v in skala.values()) if skala else 4.0
+        target_ipk_dipakai = (target_ipk_awal if target_ipk_awal is not None
+                              else float(profil["target_ipk"] or 3.5))
+        if asumsi_ip is None:
+            st.info("Isi asumsi IP rata-rata per semester")
+        else:
+            hasil_sem = calc.semester_untuk_target(
+                total_sks, total_mutu, target_ipk_dipakai, asumsi_ip,
+                float(sks_per))
+            if hasil_sem["semester"] is None:
+                st.warning("Target tidak tercapai dengan asumsi ini")
+            elif hasil_sem["semester"] == 0:
+                st.metric("Perkiraan semester dibutuhkan", "0")
+                st.success("Target sudah tercapai")
+            else:
+                st.metric("Perkiraan semester dibutuhkan",
+                          f"{hasil_sem['semester']} semester")
+                st.caption(hasil_sem["pesan"])
+        st.caption("Perhitungan dibatasi maksimal 60 semester. Penyesuaian "
+                   "dilakukan tiap semester dengan penambahan SKS × asumsi IP.")
 
 
 def hal_statistik() -> None:
@@ -1391,7 +1529,6 @@ GRUP_MENU = {
         ("📊 Skenario Semester Depan", hal_skenario),
         ("🔁 Simulasi Ulang Nilai", hal_ulang_nilai),
         ("🎯 Target Saya", hal_target),
-        ("🗓️ Rencana Semester", hal_rencana),
         ("📊 Statistik Nilai", hal_statistik),
     ],
     "Lainnya": [
@@ -1412,7 +1549,6 @@ SLUG_HALAMAN = {
     "📊 Skenario Semester Depan": "skenario-semester-depan",
     "🔁 Simulasi Ulang Nilai": "simulasi-ulang-nilai",
     "🎯 Target Saya": "target-saya",
-    "🗓️ Rencana Semester": "rencana-semester",
     "📊 Statistik Nilai": "statistik-nilai",
     "⚙️ Pengaturan": "pengaturan",
     "💾 Data": "data",

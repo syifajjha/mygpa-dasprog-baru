@@ -602,3 +602,95 @@ def simpan_batas_beban(batas_maks: float, batas_normal: float,
             "batas_normal = excluded.batas_normal",
             (float(batas_maks or 0), float(batas_normal or 0)),
         )
+
+
+# ---------------------------------------------------------------------------
+# TAMBAHAN: TARGET SAYA (disimpan di tabel pengaturan yang sudah ada)
+# ---------------------------------------------------------------------------
+# Nilai default syarat predikat. Angka ini hanya contoh awal — pengguna harus
+# memastikan aturannya sesuai peraturan UMS.
+SYARAT_PREDIKAT_DEFAULT = [
+    {"predikat": "Summa Cum Laude", "ipk_min": 3.85, "semester_maks": 9,
+     "tanpa_mengulang": True},
+    {"predikat": "Magna Cum Laude", "ipk_min": 3.75, "semester_maks": 9,
+     "tanpa_mengulang": False},
+    {"predikat": "Cum Laude", "ipk_min": 3.50, "semester_maks": 9,
+     "tanpa_mengulang": False},
+    {"predikat": "Sangat Memuaskan", "ipk_min": 2.75, "semester_maks": 11,
+     "tanpa_mengulang": False},
+]
+
+
+def siapkan_kolom_target(db_path=None) -> None:
+    """Menambah kolom target di tabel pengaturan yang sudah ada (bukan tabel
+    baru). Dipanggil dari app.py saat aplikasi mulai."""
+    import json
+    with koneksi(db_path) as conn:
+        kolom = {r[1] for r in conn.execute("PRAGMA table_info(pengaturan)")}
+        tambah = [
+            ("target_ip", "REAL"),
+            ("target_ipk", "REAL"),
+            ("target_predikat", "TEXT NOT NULL DEFAULT ''"),
+            ("target_semester", "INTEGER"),
+            ("syarat_predikat_json", "TEXT"),
+        ]
+        for nama, tipe in tambah:
+            if nama not in kolom:
+                conn.execute(f"ALTER TABLE pengaturan ADD COLUMN {nama} {tipe}")
+        # Isi default syarat predikat bila belum ada (hanya sekali).
+        row = conn.execute(
+            "SELECT syarat_predikat_json FROM pengaturan WHERE id = 1"
+        ).fetchone()
+        if row is not None and not row["syarat_predikat_json"]:
+            conn.execute(
+                "UPDATE pengaturan SET syarat_predikat_json = ? WHERE id = 1",
+                (json.dumps(SYARAT_PREDIKAT_DEFAULT),),
+            )
+
+
+def ambil_target(db_path=None) -> dict:
+    """Target IP, target IPK, target predikat, target semester lulus, dan
+    syarat predikat dari tabel pengaturan yang sudah ada."""
+    import json
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT target_ip, target_ipk, target_predikat, target_semester, "
+            "syarat_predikat_json FROM pengaturan WHERE id = 1"
+        ).fetchone()
+    if not row:
+        return {"target_ip": None, "target_ipk": None, "target_predikat": "",
+                "target_semester": None,
+                "syarat_predikat": [dict(x) for x in SYARAT_PREDIKAT_DEFAULT]}
+    syarat = _parse_json(row["syarat_predikat_json"] or "",
+                         [dict(x) for x in SYARAT_PREDIKAT_DEFAULT])
+    return {
+        "target_ip": float(row["target_ip"]) if row["target_ip"] is not None else None,
+        "target_ipk": float(row["target_ipk"]) if row["target_ipk"] is not None else None,
+        "target_predikat": row["target_predikat"] or "",
+        "target_semester": (int(row["target_semester"])
+                            if row["target_semester"] is not None else None),
+        "syarat_predikat": syarat,
+    }
+
+
+def simpan_target(target_ip: float | None, target_ipk: float | None,
+                  target_predikat: str, target_semester: int | None,
+                  db_path=None) -> None:
+    """Menyimpan target pengguna ke tabel pengaturan yang sudah ada."""
+    with koneksi(db_path) as conn:
+        conn.execute(
+            "UPDATE pengaturan SET target_ip = ?, target_ipk = ?, "
+            "target_predikat = ?, target_semester = ? WHERE id = 1",
+            (target_ip, target_ipk, str(target_predikat or ""),
+             target_semester),
+        )
+
+
+def simpan_syarat_predikat(syarat: list[dict], db_path=None) -> None:
+    """Menyimpan tabel syarat predikat (dapat disesuaikan dengan aturan UMS)."""
+    import json
+    with koneksi(db_path) as conn:
+        conn.execute(
+            "UPDATE pengaturan SET syarat_predikat_json = ? WHERE id = 1",
+            (json.dumps(syarat or []),),
+        )

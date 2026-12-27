@@ -1129,3 +1129,236 @@ def tabel_proyeksi_ipk(daftar_semester: list[dict],
             "IPK kumulatif": format_angka(p["ipk"], 2),
         })
     return baris
+
+
+# ---------------------------------------------------------------------------
+# 12) TARGET SAYA: TARGET IP, TARGET IPK, PREDIKAT, PERKIRAAN SEMESTER
+# ---------------------------------------------------------------------------
+# Default syarat predikat (dapat diubah di Pengaturan). Angka default ini
+# adalah contoh awal — pengguna harus memastikan sesuai peraturan UMS.
+PREDIKAT_KELULUSAN_DEFAULT = [
+    {"predikat": "Summa Cum Laude", "ipk_min": 3.85, "semester_maks": 9,
+     "tanpa_mengulang": True},
+    {"predikat": "Magna Cum Laude", "ipk_min": 3.75, "semester_maks": 9,
+     "tanpa_mengulang": False},
+    {"predikat": "Cum Laude", "ipk_min": 3.50, "semester_maks": 9,
+     "tanpa_mengulang": False},
+    {"predikat": "Sangat Memuaskan", "ipk_min": 2.75, "semester_maks": 11,
+     "tanpa_mengulang": False},
+]
+
+BATAS_ITERASI_SEMESTER = 60
+
+
+def ip_dibutuhkan_sisa(daftar_mk: list[dict], skala: dict | None = None,
+                       target_ip: float = 3.5) -> dict:
+    """IP rata-rata yang dibutuhkan dari mata kuliah yang belum dinilai ("-").
+
+    Rumus: (target × total SKS termasuk yang belum dinilai − total mutu yang
+    sudah ada) ÷ SKS mata kuliah belum dinilai.
+    Mengembalikan dict: dibutuhkan (None bila tidak ada MK kosong), sks_belum,
+    huruf_setara, pesan.
+    """
+    skala = skala or SKALA_DEFAULT
+    hasil = ip_semester(daftar_mk, skala)
+    sks_belum = 0.0
+    for mk in daftar_mk or []:
+        nama = str(mk.get("nama", "") or "").strip()
+        sks = sks_valid(mk.get("sks"))
+        if not nama or sks <= 0:
+            continue
+        if bobot_dari(mk.get("nilai"), skala) is None:
+            sks_belum += sks
+    if sks_belum <= 0:
+        return {"dibutuhkan": None, "sks_belum": 0.0, "huruf_setara": NILAI_KOSONG,
+                "pesan": "Tidak ada mata kuliah yang belum dinilai di semester aktif"}
+    try:
+        target = float(target_ip)
+    except (TypeError, ValueError):
+        target = 0.0
+    total_sks = hasil["sks_bernilai"] + sks_belum
+    butuh = (target * total_sks - hasil["total_mutu"]) / sks_belum
+    maks = max(float(v) for v in skala.values()) if skala else 4.0
+    if butuh > maks + 1e-9:
+        return {"dibutuhkan": butuh, "sks_belum": sks_belum,
+                "huruf_setara": NILAI_KOSONG,
+                "pesan": (f"Target tidak mungkin dicapai: butuh rata-rata "
+                          f"{butuh:.2f} (di atas {maks:.2f}).")}
+    if butuh <= 0:
+        return {"dibutuhkan": 0.0, "sks_belum": sks_belum,
+                "huruf_setara": NILAI_KOSONG,
+                "pesan": "Target sudah tercapai dengan nilai yang ada."}
+    # Saran huruf setara dari skala: bobot terdekat di atas/di bawah butuh.
+    kandidat = sorted(skala.items(), key=lambda kv: float(kv[1]))
+    huruf = min(kandidat, key=lambda kv: abs(float(kv[1]) - butuh))[0]
+    return {"dibutuhkan": butuh, "sks_belum": sks_belum, "huruf_setara": huruf,
+            "pesan": (f"Butuh rata-rata {butuh:.2f} pada {sks_belum:g} SKS "
+                      "yang belum dinilai.")}
+
+
+def hitung_ip_dan_maks(total_sks: float, total_mutu: float,
+                       target_ipk: float, sks_depan: float,
+                       bobot_maks: float | None = None) -> dict:
+    """IP dibutuhkan semester depan & IPK maksimum (pembungkus ip_dibutuhkan_target).
+
+    Bila total SKS = 0 → pesan "Isi data nilai dulu" dan angka None.
+    Bila IP dibutuhkan > bobot_maks → pesan "Target tidak mungkin dicapai semester depan".
+    """
+    sks = sks_valid(total_sks)
+    if sks <= 0 and sks_valid(sks_depan) <= 0:
+        return {"total_sks": 0.0, "ip_dibutuhkan": None, "ipk_maksimum": None,
+                "bisa": False, "mungkin": False,
+                "pesan": "Isi data nilai dulu"}
+    if sks <= 0:
+        return {"total_sks": 0.0, "ip_dibutuhkan": None, "ipk_maksimum": None,
+                "bisa": False, "mungkin": False,
+                "pesan": "Isi data nilai dulu"}
+    hasil = ip_dibutuhkan_target(sks, total_mutu, target_ipk, sks_depan,
+                                 bobot_maks)
+    maks_bobot = (float(bobot_maks) if bobot_maks is not None
+                  else max(float(v) for v in SKALA_DEFAULT.values()))
+    if not hasil["bisa"]:
+        return {"total_sks": sks, "ip_dibutuhkan": None,
+                "ipk_maksimum": hasil["ipk_maksimum"], "bisa": False,
+                "mungkin": False,
+                "pesan": "Target tidak mungkin dicapai semester depan"}
+    return {"total_sks": sks, "ip_dibutuhkan": hasil["ip_dibutuhkan"],
+            "ipk_maksimum": hasil["ipk_maksimum"], "bisa": True,
+            "mungkin": True, "pesan": hasil["pesan"]}
+
+
+def jumlah_mata_kuliah_diulang(daftar_semester: list[dict]) -> int:
+    """Jumlah nama mata kuliah yang muncul lebih dari sekali di data."""
+    hitungan: dict[str, int] = {}
+    for sem in daftar_semester or []:
+        for mk in sem.get("mk", []) or []:
+            kunci = normalisasi_nama(mk.get("nama"))
+            if not kunci:
+                continue
+            hitungan[kunci] = hitungan.get(kunci, 0) + 1
+    return sum(1 for v in hitungan.values() if v > 1)
+
+
+def jumlah_semester_ditempuh(daftar_semester: list[dict]) -> int:
+    """Banyaknya semester yang memiliki minimal satu mata kuliah bernilai."""
+    n = 0
+    for sem in daftar_semester or []:
+        for mk in sem.get("mk", []) or []:
+            if bobot_dari(mk.get("nilai"), SKALA_DEFAULT) is not None:
+                n += 1
+                break
+    return n
+
+
+def cek_predikat(daftar_semester: list[dict], skala: dict | None = None,
+                 aturan_predikat: list[dict] | None = None,
+                 ipk: float | None = None,
+                 semester_ditempuh: int | None = None) -> list[dict]:
+    """Tabel syarat predikat dan status pemenuhannya.
+
+    Status: "Terpenuhi", "Belum", atau "Tidak memenuhi syarat semester".
+    Syarat tanpa mengulang (mis. Summa Cum Laude) diperiksa dari data mata
+    kuliah yang diulang (nama sama muncul >1 kali).
+    """
+    skala = skala or SKALA_DEFAULT
+    aturan = aturan_predikat or PREDIKAT_KELULUSAN_DEFAULT
+    if ipk is None:
+        ipk = ipk_kumulatif(daftar_semester, skala)["ipk"]
+    if semester_ditempuh is None:
+        semester_ditempuh = jumlah_semester_ditempuh(daftar_semester)
+    mengulang = jumlah_mata_kuliah_diulang(daftar_semester)
+
+    rows = []
+    for r in aturan or []:
+        nama = str(r.get("predikat", r.get("nama", "")) or "")
+        try:
+            ipk_min = float(r.get("ipk_min", r.get("ipk minimal", 0)) or 0)
+        except (TypeError, ValueError):
+            ipk_min = 0.0
+        try:
+            sem_maks = int(r.get("semester_maks", r.get("semester maksimal", 0)) or 0)
+        except (TypeError, ValueError):
+            sem_maks = 0
+        tanpa_mengulang = bool(r.get("tanpa_mengulang", False))
+
+        if ipk is None or float(ipk) < ipk_min - 1e-9:
+            status = "Belum"
+            ket = "IPK belum mencapai syarat."
+        elif sem_maks > 0 and semester_ditempuh > sem_maks:
+            status = "Tidak memenuhi syarat semester"
+            ket = (f"Semester ditempuh {semester_ditempuh} > maksimal "
+                   f"{sem_maks}.")
+        elif tanpa_mengulang and mengulang > 0:
+            status = "Belum"
+            ket = "Pernah mengulang mata kuliah, syarat tanpa mengulang belum terpenuhi."
+        else:
+            status = "Terpenuhi"
+            ket = "Semua syarat terpenuhi."
+        rows.append({
+            "predikat": nama,
+            "ipk_min": ipk_min,
+            "semester_maks": sem_maks,
+            "tanpa_mengulang": tanpa_mengulang,
+            "status": status,
+            "keterangan": ket,
+            "mengulang": mengulang,
+        })
+    return rows
+
+
+def semester_untuk_target(total_sks: float, total_mutu: float,
+                          target_ipk: float, asumsi_ip: float,
+                          sks_per_semester: float,
+                          maks_semester: int = BATAS_ITERASI_SEMESTER) -> dict:
+    """Perkiraan semester agar IPK kumulatif mencapai target_ipk.
+
+    Iterasi per semester (maksimal ``maks_semester``, default 60).
+    Mengembalikan dict:
+      semester : 0 jika sudah tercapai, int > 0 bila tercapai, None bila tidak
+      pesan    : "Target sudah tercapai" / "Target tidak tercapai dengan asumsi ini"
+    """
+    sks = sks_valid(total_sks)
+    mutu = float(total_mutu or 0)
+    target = float(target_ipk or 0)
+    asumsi = float(asumsi_ip or 0)
+    per_semester = sks_valid(sks_per_semester)
+
+    ipk_kini = (mutu / sks) if sks > 0 else None
+    if ipk_kini is not None and ipk_kini >= target - 1e-9:
+        return {"semester": 0, "ipk_kini": ipk_kini,
+                "pesan": "Target sudah tercapai"}
+    if per_semester <= 0 or asumsi <= target + 1e-9:
+        return {"semester": None, "ipk_kini": ipk_kini,
+                "pesan": "Target tidak tercapai dengan asumsi ini"}
+
+    for n in range(1, int(maks_semester) + 1):
+        sks += per_semester
+        mutu += per_semester * asumsi
+        if sks > 0 and (mutu / sks) >= target - 1e-9:
+            return {"semester": n, "ipk_kini": ipk_kini,
+                    "pesan": (f"Perkiraan {n} semester lagi dengan asumsi IP "
+                              f"{asumsi:.2f} dan {per_semester:g} SKS per semester.")}
+    return {"semester": None, "ipk_kini": ipk_kini,
+            "pesan": "Target tidak tercapai dengan asumsi ini"}
+
+
+def persen_progres(sekarang: float | None, target: float | None) -> float | None:
+    """Persentase progres (0–100) = sekarang ÷ target × 100, dibatasi 0..100.
+
+    Mengembalikan None bila target belum diisi/tidak valid (<= 0).
+    """
+    if target is None:
+        return None
+    try:
+        t = float(target)
+    except (TypeError, ValueError):
+        return None
+    if t <= 0:
+        return None
+    if sekarang is None:
+        return 0.0
+    try:
+        s = float(sekarang)
+    except (TypeError, ValueError):
+        return 0.0
+    return min(100.0, max(0.0, s / t * 100.0))

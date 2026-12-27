@@ -800,3 +800,125 @@ def test_tabel_proyeksi_ipk_format():
     assert rows[0]["IPK kumulatif"] == "4.00"
     assert rows[1]["Target IP"] == "3.00"
     assert rows[1]["IPK kumulatif"] == "3.50"
+
+
+# ---------------------------------------------------------------------------
+# 12) TARGET SAYA
+# ---------------------------------------------------------------------------
+def test_ip_dibutuhkan_sisa_semester():
+    """IP rata-rata yang dibutuhkan dari mata kuliah belum dinilai (nilai '-')."""
+    mk = [
+        {"nama": "Algoritma", "sks": 3, "nilai": "A"},   # mutu 12
+        {"nama": "Matematika", "sks": 2, "nilai": "B"},  # mutu 6
+        {"nama": "Belum", "sks": 4, "nilai": "-"},
+    ]
+    # total sks = 9; mutu = 18; target 3.5 → (3.5*9 − 18) / 4 = 3.375
+    hasil = calc.ip_dibutuhkan_sisa(mk, SKALA, 3.5)
+    assert hasil["dibutuhkan"] == pytest.approx(3.375)
+    assert hasil["sks_belum"] == 4
+    assert hasil["huruf_setara"] == "AB"
+
+
+def test_ip_dibutuhkan_sisa_tanpa_mk_kosong():
+    """Tidak ada MK belum dinilai → pesan khusus & dibutuhkan None."""
+    mk = [{"nama": "Algoritma", "sks": 3, "nilai": "A"}]
+    hasil = calc.ip_dibutuhkan_sisa(mk, SKALA, 3.5)
+    assert hasil["dibutuhkan"] is None
+    assert hasil["pesan"] == "Tidak ada mata kuliah yang belum dinilai di semester aktif"
+
+
+def test_ip_dibutuhkan_sisa_target_mustahil():
+    """Target di atas batas → ditandai tidak mungkin."""
+    mk = [{"nama": "A", "sks": 3, "nilai": "C"}, {"nama": "B", "sks": 3, "nilai": "-"}]
+    hasil = calc.ip_dibutuhkan_sisa(mk, SKALA, 4.0)
+    assert hasil["dibutuhkan"] > 4.0
+    assert "tidak mungkin" in hasil["pesan"].lower()
+
+
+def test_hitung_ip_dan_maks_kasus_3_48_dan_3_88():
+    """Kasus wajib: IPK 3.56 (8 SKS), target 3.50, 20 SKS → 3.48 & 3.88."""
+    # IPK 3.56 dengan 8 SKS → total mutu = 3.5625 * 8 = 28.5
+    hasil = calc.hitung_ip_dan_maks(8, 28.5, 3.50, 20)
+    assert hasil["mungkin"] is True
+    assert f"{hasil['ip_dibutuhkan']:.2f}" == "3.48"
+    assert f"{hasil['ipk_maksimum']:.2f}" == "3.88"
+
+
+def test_hitung_ip_dan_maks_tanpa_sks():
+    """Total SKS 0 → pesan 'Isi data nilai dulu' dan tanpa angka."""
+    hasil = calc.hitung_ip_dan_maks(0, 0, 3.5, 20)
+    assert hasil["pesan"] == "Isi data nilai dulu"
+    assert hasil["ip_dibutuhkan"] is None
+    assert hasil["ipk_maksimum"] is None
+
+
+def test_hitung_ip_dan_maks_target_tidak_mungkin():
+    """IP dibutuhkan > 4.00 → 'Target tidak mungkin dicapai semester depan'."""
+    hasil = calc.hitung_ip_dan_maks(8, 28.5, 4.0, 20)
+    assert hasil["mungkin"] is False
+    assert hasil["pesan"] == "Target tidak mungkin dicapai semester depan"
+
+
+def test_cek_predikat_status():
+    """Status predikat: Terpenuhi / Belum / Tidak memenuhi syarat semester."""
+    aturan = calc.PREDIKAT_KELULUSAN_DEFAULT
+    data_ok = [{"nama": "S1", "mk": [
+        {"nama": "A", "sks": 10, "nilai": "A"},
+        {"nama": "B", "sks": 10, "nilai": "A"}]}]
+    rows = {r["predikat"]: r for r in calc.cek_predikat(data_ok, SKALA, aturan, ipk=4.0,
+                                                          semester_ditempuh=8)}
+    assert rows["Summa Cum Laude"]["status"] == "Terpenuhi"
+    assert rows["Cum Laude"]["status"] == "Terpenuhi"
+
+    rows2 = {r["predikat"]: r for r in calc.cek_predikat(data_ok, SKALA, aturan, ipk=3.60,
+                                                           semester_ditempuh=12)}
+    # IPK 3.60 < 3.85 → Summa Belum; semester 12 > 9 → Cum Laude tidak memenuhi semester
+    assert rows2["Summa Cum Laude"]["status"] == "Belum"
+    assert rows2["Cum Laude"]["status"] == "Tidak memenuhi syarat semester"
+
+
+def test_cek_predikat_tanpa_mengulang():
+    """Syarat tanpa mengulang: jika ada mata kuliah diulang, Summa belum terpenuhi."""
+    data_ulang = [{"nama": "S1", "mk": [{"nama": "A", "sks": 3, "nilai": "C"}]},
+                  {"nama": "S2", "mk": [{"nama": "A", "sks": 3, "nilai": "A"}]}]
+    rows = {r["predikat"]: r for r in calc.cek_predikat(
+        data_ulang, SKALA, calc.PREDIKAT_KELULUSAN_DEFAULT, ipk=3.90,
+        semester_ditempuh=8)}
+    assert rows["Summa Cum Laude"]["status"] == "Belum"
+    assert rows["Magna Cum Laude"]["status"] == "Terpenuhi"
+
+
+def test_semester_untuk_target_iterasi():
+    """Perkiraan semester dengan iterasi; target sudah tercapai → 0."""
+    # IPK 3.5 dengan 10 SKS; target 3.6, asumsi 4.0, 10 SKS per semester
+    hasil = calc.semester_untuk_target(10, 35, 3.6, 4.0, 10)
+    assert hasil["semester"] == 1
+    sudah = calc.semester_untuk_target(10, 40, 3.5, 4.0, 10)
+    assert sudah["semester"] == 0
+    assert sudah["pesan"] == "Target sudah tercapai"
+
+
+def test_semester_untuk_target_asumsi_rendah():
+    """Asumsi IP <= target → 'Target tidak tercapai dengan asumsi ini'."""
+    hasil = calc.semester_untuk_target(10, 35, 3.8, 3.8, 20)
+    assert hasil["semester"] is None
+    assert hasil["pesan"] == "Target tidak tercapai dengan asumsi ini"
+
+
+def test_semester_untuk_target_batas_60():
+    """Iterasi dibatasi maksimal 60 semester."""
+    # IPK kini 2.0 (10 SKS, mutu 20); target 3.95, asumsi 3.96, 1 SKS/semester
+    # dengan 60 semester tidak akan tercapai → None.
+    hasil = calc.semester_untuk_target(10, 20, 3.95, 3.96, 1)
+    assert hasil["semester"] is None
+    assert hasil["pesan"] == "Target tidak tercapai dengan asumsi ini"
+
+
+def test_persen_progres():
+    """Persentase progres 0–100; target belum diisi → None."""
+    assert calc.persen_progres(2.0, 4.0) == pytest.approx(50.0)
+    assert calc.persen_progres(5.0, 4.0) == pytest.approx(100.0)
+    assert calc.persen_progres(-1, 4.0) == pytest.approx(0.0)
+    assert calc.persen_progres(None, 4.0) == 0.0
+    assert calc.persen_progres(2.0, None) is None
+    assert calc.persen_progres(2.0, 0) is None
