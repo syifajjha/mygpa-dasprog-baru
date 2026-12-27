@@ -715,3 +715,83 @@ def buat_ringkasan_teks(profil: dict | None, daftar_semester: list[dict],
     for kalimat in catatan_otomatis(daftar_semester, skala, m["target_ipk"]):
         baris.append(f"- {kalimat}")
     return "\n".join(baris) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# 8) SIMULASI WHAT-IF DARI TABEL ISIAN PENGGUNA
+# ---------------------------------------------------------------------------
+# Nama kolom tabel what-if di halaman Simulasi What-if.
+KOLOM_WHATIF_NAMA = "Nama mata kuliah"
+KOLOM_WHATIF_SKS = "SKS"
+KOLOM_WHATIF_AWAL = "Nilai awal"
+KOLOM_WHATIF_SIMULASI = "Nilai simulasi"
+
+
+def baris_whatif_valid(baris_tabel: list[dict], kolom_nilai: str) -> list[dict]:
+    """Mengambil baris tabel what-if yang layak dihitung.
+
+    Baris diabaikan bila nama mata kuliah kosong, SKS tidak valid (<= 0),
+    atau nilai pada ``kolom_nilai`` masih "-" (belum dinilai).
+    Hasil berupa daftar {"nama", "sks", "nilai"} siap dipakai ip_semester().
+    """
+    hasil = []
+    for baris in baris_tabel or []:
+        if not isinstance(baris, dict):
+            continue
+        nama = str(baris.get(KOLOM_WHATIF_NAMA, "") or "").strip()
+        if not nama:
+            continue  # baris tanpa nama diabaikan
+        sks = sks_valid(baris.get(KOLOM_WHATIF_SKS, 0))
+        if sks <= 0:
+            continue
+        nilai = str(baris.get(kolom_nilai, NILAI_KOSONG) or NILAI_KOSONG)
+        nilai = nilai.strip().upper()
+        if nilai == "" or nilai == NILAI_KOSONG:
+            continue  # nilai "-" diabaikan
+        hasil.append({"nama": nama, "sks": sks, "nilai": nilai})
+    return hasil
+
+
+def hitung_whatif(baris_tabel: list[dict], skala: dict | None = None) -> dict:
+    """Menghitung IP awal, IP simulasi, dan perubahan dari tabel what-if.
+
+    - IP awal    = ip_semester dari kolom "Nilai awal".
+    - IP simulasi = ip_semester dari kolom "Nilai simulasi".
+    - Perubahan  = IP simulasi − IP awal.
+    Pembagian nol ditangani: nilainya None dengan pesan yang jelas.
+    """
+    skala = skala or SKALA_DEFAULT
+    baris_awal = baris_whatif_valid(baris_tabel, KOLOM_WHATIF_AWAL)
+    baris_simulasi = baris_whatif_valid(baris_tabel, KOLOM_WHATIF_SIMULASI)
+    awal = ip_semester(baris_awal, skala)
+    simulasi = ip_semester(baris_simulasi, skala)
+
+    perubahan = None
+    if awal["ip"] is not None and simulasi["ip"] is not None:
+        perubahan = simulasi["ip"] - awal["ip"]
+
+    pesan = ""
+    if awal["ip"] is None and simulasi["ip"] is None:
+        pesan = "Isi minimal satu mata kuliah dengan nilai"
+    elif awal["ip"] is None:
+        pesan = "Isi kolom Nilai awal untuk membandingkan."
+    elif simulasi["ip"] is None:
+        pesan = "Isi kolom Nilai simulasi untuk melihat perubahannya."
+
+    return {
+        "ip_awal": awal["ip"],
+        "ip_simulasi": simulasi["ip"],
+        "perubahan": perubahan,
+        "jumlah_awal": awal["jumlah_bernilai"],
+        "jumlah_simulasi": simulasi["jumlah_bernilai"],
+        "pesan": pesan,
+    }
+
+
+def format_perubahan(nilai: float | None, desimal: int = 2) -> str:
+    """Format perubahan dengan tanda + / − dan desimal tetap (mis. '+0.25')."""
+    if nilai is None:
+        return NILAI_KOSONG
+    if abs(float(nilai)) < 0.005:
+        return f"{0.0:.{desimal}f}"
+    return f"{float(nilai):+.{desimal}f}"

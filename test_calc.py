@@ -1,0 +1,562 @@
+"""Unit test untuk calc.py dengan pytest.
+
+Jalankan dari folder MyGPA:
+    pytest -q
+"""
+
+import os
+import sys
+
+import pytest
+
+# Pastikan folder MyGPA ada di sys.path saat pytest dijalankan dari mana pun.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import calc  # noqa: E402
+
+SKALA = calc.SKALA_DEFAULT
+AMBANG = calc.AMBANG_DEFAULT
+
+
+# ---------------------------------------------------------------------------
+# 1) IP SEMESTER
+# ---------------------------------------------------------------------------
+def test_ip_semester_dasar():
+    """IP = Σ(SKS × bobot) ÷ Σ SKS untuk mata kuliah bernilai."""
+    mk = [
+        {"nama": "Algoritma", "sks": 3, "nilai": "A"},
+        {"nama": "Matematika", "sks": 2, "nilai": "B"},
+    ]
+    hasil = calc.ip_semester(mk, SKALA)
+    # (3*4 + 2*3) / 5 = 18/5 = 3.6
+    assert hasil["ip"] == pytest.approx(3.6)
+    assert hasil["sks_bernilai"] == 5
+    assert hasil["total_mutu"] == pytest.approx(18)
+
+
+def test_ip_semester_mengabaikan_nilai_kosong():
+    """Mata kuliah dengan nilai '-' tidak ikut dihitung."""
+    mk = [
+        {"nama": "Algoritma", "sks": 3, "nilai": "A"},
+        {"nama": "Belum Keluar", "sks": 4, "nilai": "-"},
+        {"nama": "Kosong", "sks": 2, "nilai": ""},
+    ]
+    hasil = calc.ip_semester(mk, SKALA)
+    assert hasil["ip"] == pytest.approx(4.0)
+    assert hasil["sks_bernilai"] == 3
+    assert hasil["jumlah_bernilai"] == 1
+
+
+def test_ip_semester_pembagian_nol():
+    """Tanpa mata kuliah bernilai → ip None dan ada pesan (bukan error)."""
+    hasil = calc.ip_semester([{"nama": "X", "sks": 3, "nilai": "-"}], SKALA)
+    assert hasil["ip"] is None
+    assert hasil["pesan"]
+
+
+def test_ip_semester_semua_huruf():
+    """Semua huruf skala dihitung sesuai bobot default."""
+    mk = [{"nama": h, "sks": 1, "nilai": h} for h in SKALA]
+    hasil = calc.ip_semester(mk, SKALA)
+    rata = sum(SKALA.values()) / len(SKALA)
+    assert hasil["ip"] == pytest.approx(rata)
+
+
+# ---------------------------------------------------------------------------
+# 2) IPK KUMULATIF & PERCOBAAN TERAKHIR
+# ---------------------------------------------------------------------------
+def test_ipk_memakai_percobaan_terakhir():
+    """Nama sama (beda huruf besar/kecil & spasi) dihitung sekali, nilai terakhir."""
+    semester = [
+        {"nama": "Semester 1", "mk": [
+            {"nama": "Algoritma", "sks": 3, "nilai": "C"},
+            {"nama": "Matematika", "sks": 2, "nilai": "B"},
+        ]},
+        {"nama": "Semester 2", "mk": [
+            {"nama": "  algoritma  ", "sks": 3, "nilai": "A"},
+            {"nama": "Fisika", "sks": 2, "nilai": "AB"},
+        ]},
+    ]
+    hasil = calc.ipk_kumulatif(semester, SKALA)
+    # Algoritma dipakai A (4): mutu = 3*4 + 2*3 + 2*3.5 = 12 + 6 + 7 = 25
+    # Total SKS = 3 + 2 + 2 = 7
+    assert hasil["ipk"] == pytest.approx(25 / 7)
+    assert hasil["total_sks"] == 7
+    assert hasil["jumlah_mk"] == 3
+
+
+def test_ipk_mengabaikan_nilai_kosong():
+    """Baris dengan nilai '-' tidak menimpa percobaan yang sudah bernilai."""
+    semester = [
+        {"nama": "S1", "mk": [{"nama": "Algoritma", "sks": 3, "nilai": "A"}]},
+        {"nama": "S2", "mk": [{"nama": "Algoritma", "sks": 3, "nilai": "-"}]},
+    ]
+    hasil = calc.ipk_kumulatif(semester, SKALA)
+    assert hasil["ipk"] == pytest.approx(4.0)
+    assert hasil["total_sks"] == 3
+
+
+def test_ipk_tanpa_data():
+    """Semua kosong → ipk None dengan pesan."""
+    hasil = calc.ipk_kumulatif([{"nama": "S1", "mk": []}], SKALA)
+    assert hasil["ipk"] is None
+    assert hasil["pesan"]
+
+
+def test_ipk_skala_kustom():
+    """Skala nilai yang diubah di Pengaturan dipakai perhitungan."""
+    skala_kustom = {"A": 4.0, "B": 3.0, "C": 2.0}
+    semester = [{"nama": "S1", "mk": [{"nama": "X", "sks": 2, "nilai": "B"}]}]
+    assert calc.ipk_kumulatif(semester, skala_kustom)["ipk"] == pytest.approx(3.0)
+
+
+def test_rekap_semester():
+    """Rekap berisi IP tiap semester + IPK kumulatif sampai semester itu."""
+    semester = [
+        {"nama": "S1", "mk": [{"nama": "A", "sks": 2, "nilai": "A"}]},
+        {"nama": "S2", "mk": [{"nama": "B", "sks": 2, "nilai": "C"}]},
+    ]
+    rekap = calc.rekap_semester(semester, SKALA)
+    assert len(rekap) == 2
+    assert rekap[0]["ip"] == pytest.approx(4.0)
+    assert rekap[1]["ip"] == pytest.approx(2.0)
+    assert rekap[1]["ipk"] == pytest.approx(3.0)
+
+
+# ---------------------------------------------------------------------------
+# 3) NILAI AKHIR & STATUS
+# ---------------------------------------------------------------------------
+def test_nilai_akhir_komponen_berbobot():
+    """Nilai akhir = Σ(bobot% × nilai) ÷ 100."""
+    komponen = [
+        {"nama": "Tugas", "bobot": 20, "nilai": 80},
+        {"nama": "UTS", "bobot": 30, "nilai": 70},
+        {"nama": "UAS", "bobot": 50, "nilai": 90},
+    ]
+    hasil = calc.hitung_nilai_akhir(komponen)
+    # 20*80/100 + 30*70/100 + 50*90/100 = 16 + 21 + 45 = 82
+    assert hasil["nilai_akhir"] == pytest.approx(82)
+    assert hasil["total_bobot"] == pytest.approx(100)
+    assert hasil["lengkap"] is True
+    assert hasil["status_bobot"] == "pas"
+
+
+def test_nilai_akhir_komponen_belum_dinilai():
+    """Komponen tanpa nilai tidak menambah kontribusi; bobotnya jadi bobot sisa."""
+    komponen = [
+        {"nama": "Tugas", "bobot": 20, "nilai": 80},
+        {"nama": "UTS", "bobot": 30, "nilai": 70},
+        {"nama": "UAS", "bobot": 50, "nilai": None},
+    ]
+    hasil = calc.hitung_nilai_akhir(komponen)
+    assert hasil["nilai_akhir"] == pytest.approx(37)
+    assert hasil["bobot_sisa"] == pytest.approx(50)
+    assert hasil["lengkap"] is False
+
+
+def test_peringatan_bobot_lebih_dan_kurang():
+    """Status bobot mendeteksi total >100% dan <100%."""
+    lebih = calc.hitung_nilai_akhir([
+        {"nama": "A", "bobot": 60, "nilai": 80},
+        {"nama": "B", "bobot": 50, "nilai": 70},
+    ])
+    assert lebih["status_bobot"] == "lebih"
+    assert "melebihi" in lebih["pesan_bobot"]
+
+    kurang = calc.hitung_nilai_akhir([{"nama": "A", "bobot": 60, "nilai": 80}])
+    assert kurang["status_bobot"] == "kurang"
+    assert "belum" in kurang["pesan_bobot"]
+
+
+def test_konversi_huruf_dan_status_lulus():
+    """Nilai akhir dikonversi ke huruf sesuai ambang; E = tidak lulus."""
+    assert calc.konversi_huruf(85, AMBANG) == "A"
+    assert calc.konversi_huruf(79.9, AMBANG) == "B"
+    assert calc.konversi_huruf(10, AMBANG) == "E"
+    assert calc.status_kelulusan(82, AMBANG, True) == "Lulus"
+    assert calc.status_kelulusan(40, AMBANG, True) == "Tidak lulus"
+    # Komponen belum lengkap → status belum lengkap (bukan lulus/tidak lulus).
+    assert calc.status_kelulusan(82, AMBANG, False) == "Belum lengkap"
+
+
+# ---------------------------------------------------------------------------
+# 4) NILAI MINIMUM KOMPONEN SISA
+# ---------------------------------------------------------------------------
+def test_nilai_minimum_komponen_sisa():
+    """rumus: (ambang − kontribusi dinilai) ÷ (bobot sisa ÷ 100)."""
+    komponen = [
+        {"nama": "Tugas", "bobot": 20, "nilai": 80},   # kontribusi 16
+        {"nama": "UTS", "bobot": 30, "nilai": 70},     # kontribusi 21
+        {"nama": "UAS", "bobot": 50, "nilai": None},   # sisa 50%
+    ]
+    baris = {b["huruf"]: b for b in
+             calc.nilai_minimum_dibutuhkan(komponen, AMBANG, SKALA)}
+    # Untuk A (ambang 85): (85 − 37) ÷ (50/100) = 96
+    assert baris["A"]["nilai_minimum"] == pytest.approx(96)
+    assert baris["A"]["status"] == "angka"
+    # Untuk E (ambang 0): sudah tercapai
+    assert baris["E"]["status"] == "tercapai"
+
+
+def test_nilai_minimum_tidak_mungkin():
+    """Bila nilai yang dibutuhkan > 100 → status tidak_mungkin + pesan jelas."""
+    komponen = [
+        {"nama": "X", "bobot": 20, "nilai": 0},
+        {"nama": "Y", "bobot": 80, "nilai": None},
+    ]
+    baris = {b["huruf"]: b for b in
+             calc.nilai_minimum_dibutuhkan(komponen, AMBANG, SKALA)}
+    assert baris["A"]["status"] == "tidak_mungkin"
+    assert baris["A"]["nilai_minimum"] > 100
+    assert "tidak" in baris["A"]["pesan"].lower()
+
+
+def test_nilai_minimum_semua_komponen_sudah_dinilai():
+    """Tanpa komponen sisa, semua baris berstatus tidak_ada_sisa."""
+    komponen = [{"nama": "X", "bobot": 100, "nilai": 90}]
+    baris = calc.nilai_minimum_dibutuhkan(komponen, AMBANG, SKALA)
+    assert all(b["status"] == "tidak_ada_sisa" for b in baris)
+
+
+# ---------------------------------------------------------------------------
+# 5) IPK MAKSIMUM SEMESTER DEPAN
+# ---------------------------------------------------------------------------
+def test_ipk_maksimum():
+    """(total mutu + 4 × SKS depan) ÷ (total SKS + SKS depan)."""
+    # total_sks=40, total_mutu=140, sks_depan=20 → (140+80)/60 = 3.6667
+    hasil = calc.ipk_maksimum(40, 140, 20)
+    assert hasil == pytest.approx(220 / 60)
+
+
+def test_ipk_maksimum_pembagian_nol():
+    """Tanpa SKS sama sekali → None (tidak error)."""
+    assert calc.ipk_maksimum(0, 0, 0) is None
+
+
+def test_ipk_maksimum_bobot_maks_kustom():
+    """Bila skala diubah (bobot maksimum bukan 4), hasil menyesuaikan."""
+    assert calc.ipk_maksimum(10, 30, 10, bobot_maks=3.5) == pytest.approx((30 + 35) / 20)
+
+
+# ---------------------------------------------------------------------------
+# 6) UTILITAS
+# ---------------------------------------------------------------------------
+def test_bobot_dari_dan_normalisasi_nama():
+    """Nilai kosong/tak dikenal → None; nama dinormalisasi."""
+    assert calc.bobot_dari("a", SKALA) == 4.0
+    assert calc.bobot_dari("-", SKALA) is None
+    assert calc.bobot_dari("", SKALA) is None
+    assert calc.bobot_dari("Z", SKALA) is None
+    assert calc.normalisasi_nama("  Algoritma  DAN  Struktur ") == "algoritma dan struktur"
+    assert calc.huruf_terurut(SKALA) == ["E", "D", "C", "BC", "B", "AB", "A"]
+
+
+# ---------------------------------------------------------------------------
+# 7) FUNGSI BARU UNTUK HALAMAN DASHBOARD (RINGKASAN STUDI)
+# ---------------------------------------------------------------------------
+def test_total_sks_lulus_percobaan_terakhir_dan_nilai_e():
+    """SKS lulus = nilai bukan E; nama sama dihitung sekali (percobaan terakhir)."""
+    semester = [
+        {"nama": "S1", "mk": [
+            {"nama": "Algoritma", "sks": 3, "nilai": "C"},
+            {"nama": "Matematika", "sks": 2, "nilai": "E"},
+            {"nama": "Belum", "sks": 4, "nilai": "-"},
+        ]},
+        {"nama": "S2", "mk": [
+            {"nama": "  algoritma ", "sks": 3, "nilai": "A"},
+        ]},
+    ]
+    # Algoritma lulus 3 SKS (dipakai nilai A), Matematika E tidak lulus,
+    # Belum belum dinilai → total lulus = 3.
+    assert calc.total_sks_lulus(semester, SKALA) == 3
+
+
+def test_total_sks_lulus_kosong():
+    """Tanpa data bernilai → 0 SKS lulus."""
+    assert calc.total_sks_lulus([{"nama": "S1", "mk": []}], SKALA) == 0
+
+
+def test_predikat_dari_ipk():
+    """Predikat kelulusan mengikuti batas IPK default."""
+    assert calc.predikat_dari_ipk(3.6) == "Cumlaude"
+    assert calc.predikat_dari_ipk(3.1) == "Sangat Memuaskan"
+    assert calc.predikat_dari_ipk(2.8) == "Memuaskan"
+    assert calc.predikat_dari_ipk(2.1) == "Cukup"
+    assert calc.predikat_dari_ipk(1.5) == "Kurang"
+    assert calc.predikat_dari_ipk(None) == "-"
+
+
+def test_selisih_ipk():
+    """Selisih IPK terhadap target (positif = melewati target)."""
+    assert calc.selisih_ipk(3.6, 3.5) == pytest.approx(0.1)
+    assert calc.selisih_ipk(3.2, 3.5) == pytest.approx(-0.3)
+    assert calc.selisih_ipk(None, 3.5) is None
+    assert calc.selisih_ipk(3.5, None) is None
+
+
+def test_ip_dibutuhkan_target_dasar():
+    """Rumus: (target × (SKS kini + SKS depan) − total mutu) ÷ SKS depan."""
+    # target 3.6, sks kini 40, mutu 140, sks depan 20 → (3.6*60 - 140)/20 = 3.8
+    hasil = calc.ip_dibutuhkan_target(40, 140, 3.6, 20)
+    assert hasil["bisa"] is True
+    assert hasil["ip_dibutuhkan"] == pytest.approx(3.8)
+    assert hasil["ipk_maksimum"] == pytest.approx(220 / 60)
+
+
+def test_ip_dibutuhkan_target_sks_depan_nol():
+    """SKS depan 0 → ip_dibutuhkan None (pembagian nol) + pesan jelas."""
+    hasil = calc.ip_dibutuhkan_target(40, 140, 3.6, 0)
+    assert hasil["ip_dibutuhkan"] is None
+    assert hasil["bisa"] is False
+    assert hasil["pesan"]
+
+
+def test_ip_dibutuhkan_target_tidak_mungkin():
+    """Target mustahil dicapai dalam 1 semester → bisa=False + pesan."""
+    hasil = calc.ip_dibutuhkan_target(40, 120, 4.0, 20)
+    assert hasil["bisa"] is False
+    assert hasil["ip_dibutuhkan"] is None
+    assert "belum bisa dicapai" in hasil["pesan"].lower() or "butuh" in hasil["pesan"].lower()
+
+
+def test_ip_dibutuhkan_target_sudah_tercapai():
+    """Bila IPK kini sudah di atas target → IP dibutuhkan 0."""
+    # target 2.0, mutu 160 (IPK 4.0) → (2.0*60 − 160)/20 = −2 → 0
+    hasil = calc.ip_dibutuhkan_target(40, 160, 2.0, 20)
+    assert hasil["bisa"] is True
+    assert hasil["ip_dibutuhkan"] == 0.0
+
+
+def test_metrik_dashboard_lengkap():
+    """Semua metrik utama Dashboard terhitung dari data semester."""
+    semester = [
+        {"nama": "Semester 1", "mk": [
+            {"nama": "Algoritma", "sks": 3, "nilai": "A"},
+            {"nama": "Matematika", "sks": 2, "nilai": "B"},
+        ]},
+        {"nama": "Semester 2", "mk": [
+            {"nama": "Fisika", "sks": 4, "nilai": "AB"},
+            {"nama": "Statistika", "sks": 2, "nilai": "-"},
+        ]},
+    ]
+    m = calc.metrik_dashboard(semester, SKALA, target_ipk=3.5,
+                              sks_depan=20, batas_sks=10)
+    # IP semester aktif (Semester 2): 4*3.5 / 4 = 3.5
+    assert m["ip_semester"] == pytest.approx(3.5)
+    # IPK: Algoritma 3*4=12, Matematika 2*3=6, Fisika 4*3.5=14 → 32 / 9
+    assert m["ipk"] == pytest.approx(32 / 9)
+    # SKS lulus: 3 + 2 + 4 = 9 (Statistika "-" tidak dihitung)
+    assert m["sks_lulus"] == 9
+    assert m["ada_data"] is True
+    assert m["predikat"] == calc.predikat_dari_ipk(32 / 9)
+    assert m["selisih_ipk"] == pytest.approx(32 / 9 - 3.5)
+    assert m["ip_dibutuhkan"] == pytest.approx(
+        (3.5 * (9 + 20) - 32) / 20)
+    assert m["ipk_maksimum"] == pytest.approx((32 + 4 * 20) / (9 + 20))
+    # Beban semester aktif = 4 + 2 = 6 SKS (batas 10 → tidak lebih)
+    assert m["beban_sks_aktif"] == 6
+    assert m["beban_lebih"] is False
+
+
+def test_metrik_dashboard_tanpa_data():
+    """Tanpa nilai: metrik None/0, ada_data False (bukan error pembagian nol)."""
+    m = calc.metrik_dashboard([{"nama": "Semester 1", "mk": []}], SKALA)
+    assert m["ip_semester"] is None
+    assert m["ipk"] is None
+    assert m["sks_lulus"] == 0
+    assert m["selisih_ipk"] is None
+    assert m["predikat"] == "-"
+    assert m["ada_data"] is False
+
+
+def test_metrik_dashboard_beban_melebihi_batas():
+    """Peringatan beban SKS aktif melebihi batas."""
+    semester = [{"nama": "S1", "mk": [
+        {"nama": "A", "sks": 15, "nilai": "A"},
+        {"nama": "B", "sks": 12, "nilai": "B"},
+    ]}]
+    m = calc.metrik_dashboard(semester, SKALA, batas_sks=24)
+    assert m["beban_sks_aktif"] == 27
+    assert m["beban_lebih"] is True
+
+
+def test_catatan_otomatis_bentuk_dan_isi():
+    """Catatan otomatis menghasilkan 2–4 kalimat bahasa Indonesia."""
+    semester = [
+        {"nama": "S1", "mk": [
+            {"nama": "Algoritma", "sks": 3, "nilai": "B"},
+            {"nama": "Matematika", "sks": 2, "nilai": "A"},
+        ]},
+    ]
+    catatan = calc.catatan_otomatis(semester, SKALA, target_ipk=3.8,
+                                    sks_depan=20, batas_sks=10)
+    assert isinstance(catatan, list)
+    assert 2 <= len(catatan) <= 4
+    gabungan = " ".join(catatan).lower()
+    assert "algoritma" in gabungan          # dampak terbesar (B → BC/AB)
+    assert "target" in gabungan             # selisih IPK ke target
+    assert "sks" in gabungan                # butuh IP / beban SKS
+
+
+def test_catatan_otomatis_tanpa_data():
+    """Tanpa data, catatan tetap memberi pesan jelas."""
+    catatan = calc.catatan_otomatis([{"nama": "S1", "mk": []}], SKALA)
+    assert len(catatan) == 2
+    assert "belum ada nilai" in " ".join(catatan).lower()
+
+
+def test_catatan_otomatis_peringatan_beban():
+    """Kalimat peringatan muncul bila beban SKS melebihi batas."""
+    semester = [{"nama": "S1", "mk": [
+        {"nama": "X", "sks": 15, "nilai": "A"},
+        {"nama": "Y", "sks": 12, "nilai": "B"},
+    ]}]
+    catatan = calc.catatan_otomatis(semester, SKALA, batas_sks=24)
+    assert any("melebihi batas" in k for k in catatan), catatan
+
+
+def test_progres_studi_dengan_target():
+    """Persentase progres = SKS lulus ÷ target × 100 (maksimal 100)."""
+    p = calc.progres_studi(72, 144)
+    assert p["persen"] == pytest.approx(50.0)
+    assert p["sisa"] == pytest.approx(72)
+    assert p["pesan"] == ""
+    assert calc.progres_studi(200, 144)["persen"] == pytest.approx(100.0)
+
+
+def test_progres_studi_tanpa_target():
+    """Target belum diisi → persen None + pesan 'Isi total SKS kelulusan di Pengaturan'."""
+    for target in (None, 0, "",) :
+        p = calc.progres_studi(72, target)
+        assert p["persen"] is None
+        assert p["pesan"] == "Isi total SKS kelulusan di Pengaturan"
+
+
+def test_data_tren_dan_kosong():
+    """Data tren berisi IP & IPK kumulatif per semester; kosong bila tak ada nilai."""
+    semester = [
+        {"nama": "S1", "mk": [{"nama": "A", "sks": 2, "nilai": "A"}]},
+        {"nama": "S2", "mk": [{"nama": "B", "sks": 2, "nilai": "C"}]},
+    ]
+    tren = calc.data_tren(semester, SKALA, target_ipk=3.5)
+    assert len(tren) == 2
+    assert tren[0]["ip"] == pytest.approx(4.0)
+    assert tren[0]["ipk"] == pytest.approx(4.0)
+    assert tren[0]["target"] == pytest.approx(3.5)
+    assert tren[1]["ip"] == pytest.approx(2.0)
+    assert tren[1]["ipk"] == pytest.approx(3.0)
+    assert calc.data_tren([{"nama": "S1", "mk": []}], SKALA) == []
+
+
+def test_buat_ringkasan_teks():
+    """Ringkasan .txt memuat metrik utama, profil, dan catatan otomatis."""
+    profil = {"nama": "Budi", "prodi": "Informatika", "target_ipk": 3.5}
+    semester = [{"nama": "S1", "mk": [
+        {"nama": "Algoritma", "sks": 3, "nilai": "A"},
+        {"nama": "Matematika", "sks": 2, "nilai": "B"},
+    ]}]
+    teks = calc.buat_ringkasan_teks(profil, semester, SKALA, 144)
+    assert "Ringkasan Studi" in teks
+    assert "Budi" in teks and "Informatika" in teks
+    assert "IPK kumulatif" in teks
+    assert "Catatan Otomatis" in teks
+    assert "Progres studi" in teks and "5 / 144" in teks
+    # target kosong → progres "-"
+    teks2 = calc.buat_ringkasan_teks(profil, semester, SKALA, None)
+    assert "Progres studi     : -" in teks2
+
+
+# ---------------------------------------------------------------------------
+# 8) SIMULASI WHAT-IF DARI TABEL ISIAN PENGGUNA
+# ---------------------------------------------------------------------------
+def test_baris_whatif_valid_mengabaikan_kosong_dan_strip():
+    """Baris tanpa nama, SKS <= 0, atau nilai '-' diabaikan."""
+    tabel = [
+        {"Nama mata kuliah": "Algoritma", "SKS": 3, "Nilai awal": "B",
+         "Nilai simulasi": "A"},
+        {"Nama mata kuliah": "", "SKS": 3, "Nilai awal": "A",
+         "Nilai simulasi": "A"},                      # tanpa nama
+        {"Nama mata kuliah": "Matematika", "SKS": 0, "Nilai awal": "A",
+         "Nilai simulasi": "A"},                      # SKS 0
+        {"Nama mata kuliah": "Fisika", "SKS": 2, "Nilai awal": "-",
+         "Nilai simulasi": "AB"},
+        {"Nama mata kuliah": "  Kimia ", "SKS": 2, "Nilai awal": "a",
+         "Nilai simulasi": "ab"},
+    ]
+    awal = calc.baris_whatif_valid(tabel, calc.KOLOM_WHATIF_AWAL)
+    simulasi = calc.baris_whatif_valid(tabel, calc.KOLOM_WHATIF_SIMULASI)
+    assert [b["nama"] for b in awal] == ["Algoritma", "Kimia"]
+    assert [b["nilai"] for b in awal] == ["B", "A"]
+    # Baris Fisika (awal "-", simulasi "AB") tetap dihitung untuk kolom simulasi.
+    assert [b["nama"] for b in simulasi] == ["Algoritma", "Fisika", "Kimia"]
+    assert [b["nilai"] for b in simulasi] == ["A", "AB", "AB"]
+    # Nama dirapikan spasinya, nilai dinormalkan ke huruf besar.
+    assert awal[1]["nama"] == "Kimia"
+
+
+def test_baris_whatif_valid_tabel_kosong():
+    """Tabel kosong / None → daftar kosong (bukan error)."""
+    assert calc.baris_whatif_valid([], calc.KOLOM_WHATIF_AWAL) == []
+    assert calc.baris_whatif_valid(None, calc.KOLOM_WHATIF_AWAL) == []
+
+
+def test_hitung_whatif_perubahan_ip():
+    """IP awal, IP simulasi, dan perubahan = simulasi − awal."""
+    tabel = [
+        {"Nama mata kuliah": "Algoritma", "SKS": 3, "Nilai awal": "B",
+         "Nilai simulasi": "A"},
+        {"Nama mata kuliah": "Matematika", "SKS": 2, "Nilai awal": "C",
+         "Nilai simulasi": "B"},
+    ]
+    hasil = calc.hitung_whatif(tabel, SKALA)
+    # Awal: (3*3 + 2*2) / 5 = 13/5 = 2.6
+    assert hasil["ip_awal"] == pytest.approx(2.6)
+    # Simulasi: (3*4 + 2*3) / 5 = 18/5 = 3.6
+    assert hasil["ip_simulasi"] == pytest.approx(3.6)
+    assert hasil["perubahan"] == pytest.approx(1.0)
+
+
+def test_hitung_whatif_tanpa_baris_valid():
+    """Tidak ada baris valid → None semua + pesan 'Isi minimal satu mata kuliah dengan nilai'."""
+    hasil = calc.hitung_whatif([
+        {"Nama mata kuliah": "", "SKS": 3, "Nilai awal": "A",
+         "Nilai simulasi": "A"},
+        {"Nama mata kuliah": "X", "SKS": 2, "Nilai awal": "-",
+         "Nilai simulasi": "-"},
+    ], SKALA)
+    assert hasil["ip_awal"] is None
+    assert hasil["ip_simulasi"] is None
+    assert hasil["perubahan"] is None
+    assert hasil["pesan"] == "Isi minimal satu mata kuliah dengan nilai"
+
+
+def test_hitung_whatif_hanya_nilai_awal():
+    """Hanya nilai awal terisi → IP awal ada, IP simulasi None, perubahan None."""
+    hasil = calc.hitung_whatif([
+        {"Nama mata kuliah": "Algoritma", "SKS": 3, "Nilai awal": "A",
+         "Nilai simulasi": "-"},
+    ], SKALA)
+    assert hasil["ip_awal"] == pytest.approx(4.0)
+    assert hasil["ip_simulasi"] is None
+    assert hasil["perubahan"] is None
+    assert "Nilai simulasi" in hasil["pesan"]
+
+
+def test_hitung_whatif_skala_kustom():
+    """Skala nilai kustom dari Pengaturan dipakai dalam perhitungan."""
+    skala_kustom = {"A": 4.0, "B": 3.0, "C": 2.0}
+    hasil = calc.hitung_whatif([
+        {"Nama mata kuliah": "X", "SKS": 2, "Nilai awal": "B",
+         "Nilai simulasi": "A"},
+    ], skala_kustom)
+    assert hasil["ip_awal"] == pytest.approx(3.0)
+    assert hasil["ip_simulasi"] == pytest.approx(4.0)
+    assert hasil["perubahan"] == pytest.approx(1.0)
+
+
+def test_format_perubahan_tanda():
+    """Perubahan tampil dengan tanda + atau − dan 2 desimal."""
+    assert calc.format_perubahan(0.25) == "+0.25"
+    assert calc.format_perubahan(-0.5) == "-0.50"
+    assert calc.format_perubahan(0.0) == "0.00"
+    assert calc.format_perubahan(None) == "-"

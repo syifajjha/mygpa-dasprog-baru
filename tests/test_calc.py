@@ -464,3 +464,99 @@ def test_buat_ringkasan_teks():
     # target kosong → progres "-"
     teks2 = calc.buat_ringkasan_teks(profil, semester, SKALA, None)
     assert "Progres studi     : -" in teks2
+
+
+# ---------------------------------------------------------------------------
+# 8) SIMULASI WHAT-IF DARI TABEL ISIAN PENGGUNA
+# ---------------------------------------------------------------------------
+def test_baris_whatif_valid_mengabaikan_kosong_dan_strip():
+    """Baris tanpa nama, SKS <= 0, atau nilai '-' diabaikan."""
+    tabel = [
+        {"Nama mata kuliah": "Algoritma", "SKS": 3, "Nilai awal": "B",
+         "Nilai simulasi": "A"},
+        {"Nama mata kuliah": "", "SKS": 3, "Nilai awal": "A",
+         "Nilai simulasi": "A"},                      # tanpa nama
+        {"Nama mata kuliah": "Matematika", "SKS": 0, "Nilai awal": "A",
+         "Nilai simulasi": "A"},                      # SKS 0
+        {"Nama mata kuliah": "Fisika", "SKS": 2, "Nilai awal": "-",
+         "Nilai simulasi": "AB"},
+        {"Nama mata kuliah": "  Kimia ", "SKS": 2, "Nilai awal": "a",
+         "Nilai simulasi": "ab"},
+    ]
+    awal = calc.baris_whatif_valid(tabel, calc.KOLOM_WHATIF_AWAL)
+    simulasi = calc.baris_whatif_valid(tabel, calc.KOLOM_WHATIF_SIMULASI)
+    assert [b["nama"] for b in awal] == ["Algoritma", "Kimia"]
+    assert [b["nilai"] for b in awal] == ["B", "A"]
+    # Baris Fisika (awal "-", simulasi "AB") tetap dihitung untuk kolom simulasi.
+    assert [b["nama"] for b in simulasi] == ["Algoritma", "Fisika", "Kimia"]
+    assert [b["nilai"] for b in simulasi] == ["A", "AB", "AB"]
+    # Nama dirapikan spasinya, nilai dinormalkan ke huruf besar.
+    assert awal[1]["nama"] == "Kimia"
+
+
+def test_baris_whatif_valid_tabel_kosong():
+    """Tabel kosong / None → daftar kosong (bukan error)."""
+    assert calc.baris_whatif_valid([], calc.KOLOM_WHATIF_AWAL) == []
+    assert calc.baris_whatif_valid(None, calc.KOLOM_WHATIF_AWAL) == []
+
+
+def test_hitung_whatif_perubahan_ip():
+    """IP awal, IP simulasi, dan perubahan = simulasi − awal."""
+    tabel = [
+        {"Nama mata kuliah": "Algoritma", "SKS": 3, "Nilai awal": "B",
+         "Nilai simulasi": "A"},
+        {"Nama mata kuliah": "Matematika", "SKS": 2, "Nilai awal": "C",
+         "Nilai simulasi": "B"},
+    ]
+    hasil = calc.hitung_whatif(tabel, SKALA)
+    # Awal: (3*3 + 2*2) / 5 = 13/5 = 2.6
+    assert hasil["ip_awal"] == pytest.approx(2.6)
+    # Simulasi: (3*4 + 2*3) / 5 = 18/5 = 3.6
+    assert hasil["ip_simulasi"] == pytest.approx(3.6)
+    assert hasil["perubahan"] == pytest.approx(1.0)
+
+
+def test_hitung_whatif_tanpa_baris_valid():
+    """Tidak ada baris valid → None semua + pesan 'Isi minimal satu mata kuliah dengan nilai'."""
+    hasil = calc.hitung_whatif([
+        {"Nama mata kuliah": "", "SKS": 3, "Nilai awal": "A",
+         "Nilai simulasi": "A"},
+        {"Nama mata kuliah": "X", "SKS": 2, "Nilai awal": "-",
+         "Nilai simulasi": "-"},
+    ], SKALA)
+    assert hasil["ip_awal"] is None
+    assert hasil["ip_simulasi"] is None
+    assert hasil["perubahan"] is None
+    assert hasil["pesan"] == "Isi minimal satu mata kuliah dengan nilai"
+
+
+def test_hitung_whatif_hanya_nilai_awal():
+    """Hanya nilai awal terisi → IP awal ada, IP simulasi None, perubahan None."""
+    hasil = calc.hitung_whatif([
+        {"Nama mata kuliah": "Algoritma", "SKS": 3, "Nilai awal": "A",
+         "Nilai simulasi": "-"},
+    ], SKALA)
+    assert hasil["ip_awal"] == pytest.approx(4.0)
+    assert hasil["ip_simulasi"] is None
+    assert hasil["perubahan"] is None
+    assert "Nilai simulasi" in hasil["pesan"]
+
+
+def test_hitung_whatif_skala_kustom():
+    """Skala nilai kustom dari Pengaturan dipakai dalam perhitungan."""
+    skala_kustom = {"A": 4.0, "B": 3.0, "C": 2.0}
+    hasil = calc.hitung_whatif([
+        {"Nama mata kuliah": "X", "SKS": 2, "Nilai awal": "B",
+         "Nilai simulasi": "A"},
+    ], skala_kustom)
+    assert hasil["ip_awal"] == pytest.approx(3.0)
+    assert hasil["ip_simulasi"] == pytest.approx(4.0)
+    assert hasil["perubahan"] == pytest.approx(1.0)
+
+
+def test_format_perubahan_tanda():
+    """Perubahan tampil dengan tanda + atau − dan 2 desimal."""
+    assert calc.format_perubahan(0.25) == "+0.25"
+    assert calc.format_perubahan(-0.5) == "-0.50"
+    assert calc.format_perubahan(0.0) == "0.00"
+    assert calc.format_perubahan(None) == "-"

@@ -1038,8 +1038,84 @@ def _halaman_segera(judul: str) -> None:
     st.info("Segera hadir")
 
 
+def _tabel_whatif_awal() -> pd.DataFrame:
+    """Tabel awal Simulasi What-if: 3 baris kosong dengan nama placeholder."""
+    return pd.DataFrame([
+        {calc.KOLOM_WHATIF_NAMA: "", calc.KOLOM_WHATIF_SKS: None,
+         calc.KOLOM_WHATIF_AWAL: calc.NILAI_KOSONG,
+         calc.KOLOM_WHATIF_SIMULASI: calc.NILAI_KOSONG}
+        for _ in range(3)
+    ])
+
+
 def hal_simulasi() -> None:
-    _halaman_segera("🧪 Simulasi What-if")
+    st.title("🧪 Simulasi What-if")
+    st.caption("Isi mata kuliah sendiri untuk mencoba berbagai nilai. Data ini "
+               "tidak disimpan ke database.")
+
+    # Skala nilai diambil dari Pengaturan yang tersimpan di SQLite (db.py).
+    skala = db.ambil_pengaturan()["skala"]
+    opsi = opsi_nilai(skala)  # "-", A, AB, B, BC, C, D, E
+
+    # Tabel disimpan di session_state (bukan SQLite) agar tidak hilang saat
+    # pengguna berpindah menu.
+    kunci_tabel = "whatif_tabel"
+    kunci_editor = "whatif_editor"
+    if kunci_tabel not in st.session_state:
+        st.session_state[kunci_tabel] = _tabel_whatif_awal()
+    if kunci_editor not in st.session_state:
+        st.session_state[kunci_editor] = 0
+
+    df_awal = st.session_state[kunci_tabel]
+    df_edit = st.data_editor(
+        df_awal,
+        num_rows="dynamic",
+        hide_index=True,
+        width="stretch",
+        key=f"whatif_data_editor_{st.session_state[kunci_editor]}",
+        column_config={
+            calc.KOLOM_WHATIF_NAMA: st.column_config.TextColumn(
+                "Nama mata kuliah"),
+            calc.KOLOM_WHATIF_SKS: st.column_config.NumberColumn(
+                "SKS", min_value=1, max_value=6, step=1),
+            calc.KOLOM_WHATIF_AWAL: st.column_config.SelectboxColumn(
+                "Nilai awal", options=opsi),
+            calc.KOLOM_WHATIF_SIMULASI: st.column_config.SelectboxColumn(
+                "Nilai simulasi", options=opsi),
+        },
+    )
+    # Simpan isi tabel terbaru ke session_state (tidak ke SQLite).
+    if isinstance(df_edit, pd.DataFrame):
+        st.session_state[kunci_tabel] = df_edit.copy()
+
+    # Tombol kembalikan tabel ke kondisi awal.
+    if st.button("🧹 Kosongkan tabel"):
+        st.session_state[kunci_tabel] = _tabel_whatif_awal()
+        st.session_state[kunci_editor] += 1
+        st.rerun()
+
+    # Hasil simulasi (semua perhitungan lewat calc.py).
+    baris = st.session_state[kunci_tabel].to_dict("records")
+    hasil = calc.hitung_whatif(baris, skala)
+    k1, k2, k3 = st.columns(3)
+    if hasil["ip_awal"] is None and hasil["ip_simulasi"] is None:
+        k1.metric("IP awal", "-")
+        k2.metric("IP simulasi", "-")
+        k3.metric("Perubahan", "-")
+        st.caption(hasil["pesan"])
+    else:
+        k1.metric("IP awal",
+                  calc.format_angka(hasil["ip_awal"], 2)
+                  if hasil["ip_awal"] is not None else "-")
+        k2.metric("IP simulasi",
+                  calc.format_angka(hasil["ip_simulasi"], 2)
+                  if hasil["ip_simulasi"] is not None else "-")
+        k3.metric("Perubahan", calc.format_perubahan(hasil["perubahan"], 2))
+        if hasil["pesan"]:
+            st.caption(hasil["pesan"])
+
+    st.caption("Nilai huruf dan bobotnya mengikuti Pengaturan yang tersimpan. "
+               "Data simulasi tidak disimpan ke database.")
 
 
 def hal_target() -> None:
