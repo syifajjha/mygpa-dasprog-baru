@@ -1,3 +1,4 @@
-data_ipk_baru.db
+mygpa.db
 __pycache__/
+.pytest_cache/
 .venv/

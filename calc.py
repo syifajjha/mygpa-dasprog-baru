@@ -1,0 +1,717 @@
+"""
+calc.py — Fungsi perhitungan murni untuk aplikasi MyGPA.
+
+File ini sengaja TIDAK memakai Streamlit maupun SQLite supaya mudah diuji
+dengan pytest. Semua rumus akademik ada di sini:
+
+- IP semester  = Σ(SKS × bobot) ÷ Σ SKS untuk mata kuliah yang sudah bernilai
+                 (mata kuliah dengan nilai "-" diabaikan).
+- IPK kumulatif = Σ(SKS × bobot) seluruh semester ÷ total SKS; mata kuliah
+                 dengan nama sama (tanpa beda huruf besar/kecil & spasi) hanya
+                 memakai percobaan terakhir.
+- Nilai akhir  = Σ(bobot% × nilai komponen) ÷ 100.
+- Nilai minimum komponen sisa = (ambang − kontribusi komponen dinilai)
+                                ÷ (bobot sisa ÷ 100).
+- IPK maksimum semester depan = (total mutu + 4 × SKS depan)
+                                ÷ (total SKS + SKS depan).
+"""
+
+from __future__ import annotations
+
+# ---------------------------------------------------------------------------
+# KONSTANTA DEFAULT (dapat diubah pengguna lewat menu Pengaturan)
+# ---------------------------------------------------------------------------
+SKALA_DEFAULT = {
+    "A": 4.0,
+    "AB": 3.5,
+    "B": 3.0,
+    "BC": 2.5,
+    "C": 2.0,
+    "D": 1.0,
+    "E": 0.0,
+}
+
+# Ambang nilai huruf pada skala 0–100 (untuk nilai akhir & nilai minimum).
+AMBANG_DEFAULT = {
+    "A": 85,
+    "AB": 80,
+    "B": 75,
+    "BC": 70,
+    "C": 65,
+    "D": 50,
+    "E": 0,
+}
+
+# Penanda mata kuliah yang belum punya nilai huruf.
+NILAI_KOSONG = "-"
+
+
+# ---------------------------------------------------------------------------
+# UTILITAS UMUM
+# ---------------------------------------------------------------------------
+def sks_valid(sks) -> float:
+    """Mengubah masukan SKS menjadi angka >= 0 (0 bila tidak valid)."""
+    try:
+        return max(0.0, float(sks))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def bobot_dari(nilai, skala: dict) -> float | None:
+    """Bobot satu nilai huruf dari skala.
+
+    Mengembalikan None bila nilai kosong ("-"), None, atau tidak ada di skala
+    (misalnya mata kuliah yang belum dinilai → diabaikan dari perhitungan).
+    """
+    if nilai is None:
+        return None
+    kunci = str(nilai).strip().upper()
+    if not kunci or kunci == NILAI_KOSONG:
+        return None
+    if kunci not in skala:
+        return None
+    try:
+        return float(skala[kunci])
+    except (TypeError, ValueError):
+        return None
+
+
+def huruf_terurut(skala: dict) -> list[str]:
+    """Daftar huruf nilai dari bobot terkecil ke terbesar (mis. E … A)."""
+    return [h for h in sorted(skala, key=lambda k: float(skala[k]))]
+
+
+def normalisasi_nama(nama) -> str:
+    """Merapikan nama mata kuliah: huruf kecil, spasi berlebih dirapatkan."""
+    return " ".join(str(nama or "").strip().lower().split())
+
+
+# ---------------------------------------------------------------------------
+# 1) IP SEMESTER
+# ---------------------------------------------------------------------------
+def ip_semester(daftar_mk: list[dict], skala: dict | None = None) -> dict:
+    """Menghitung IP satu semester.
+
+    Rumus: IP = Σ(SKS × bobot nilai) ÷ Σ SKS.
+    Hanya mata kuliah yang sudah bernilai (bukan "-") yang dihitung.
+    Pembagian nol ditangani: ip = None dan pesan diisi.
+    """
+    skala = skala or SKALA_DEFAULT
+    total_sks = 0.0
+    total_mutu = 0.0
+    jumlah_bernilai = 0
+
+    for mk in daftar_mk or []:
+        bobot = bobot_dari(mk.get("nilai"), skala)
+        sks = sks_valid(mk.get("sks"))
+        if bobot is None or sks <= 0:
+            # Nilai "-" atau SKS tidak valid → diabaikan.
+            continue
+        total_sks += sks
+        total_mutu += sks * bobot
+        jumlah_bernilai += 1
+
+    ip = (total_mutu / total_sks) if total_sks > 0 else None
+    return {
+        "ip": ip,
+        "sks_bernilai": total_sks,
+        "total_mutu": total_mutu,
+        "jumlah_bernilai": jumlah_bernilai,
+        "pesan": ("Belum ada mata kuliah bernilai di semester ini."
+                  if ip is None else ""),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 2) IPK KUMULATIF
+# ---------------------------------------------------------------------------
+def ipk_kumulatif(daftar_semester: list[dict], skala: dict | None = None) -> dict:
+    """Menghitung IPK dari seluruh semester.
+
+    Aturan penting: jika nama mata kuliah sama (tanpa membedakan huruf besar/
+    kecil dan spasi di depan-belakang), hanya PERCOBAAN TERAKHIR yang dihitung.
+    Semester yang datang belakangan dianggap percobaan yang lebih baru.
+    """
+    skala = skala or SKALA_DEFAULT
+    terakhir: dict[str, dict] = {}
+    tanpa_nama: list[dict] = []
+
+    for sem in daftar_semester or []:
+        for mk in sem.get("mk", []) or []:
+            bobot = bobot_dari(mk.get("nilai"), skala)
+            sks = sks_valid(mk.get("sks"))
+            if bobot is None or sks <= 0:
+                continue  # belum bernilai → tidak ikut IPK
+            kunci = normalisasi_nama(mk.get("nama"))
+            if not kunci:
+                # Baris tanpa nama tidak bisa dicocokkan → dihitung terpisah.
+                tanpa_nama.append({"sks": sks, "bobot": bobot})
+            else:
+                # Menimpa percobaan sebelumnya dengan nama yang sama.
+                terakhir[kunci] = {"sks": sks, "bobot": bobot}
+
+    total_sks = 0.0
+    total_mutu = 0.0
+    jumlah_mk = 0
+    for data in list(terakhir.values()) + tanpa_nama:
+        total_sks += data["sks"]
+        total_mutu += data["sks"] * data["bobot"]
+        jumlah_mk += 1
+
+    ipk = (total_mutu / total_sks) if total_sks > 0 else None
+    return {
+        "ipk": ipk,
+        "total_sks": total_sks,
+        "total_mutu": total_mutu,
+        "jumlah_mk": jumlah_mk,
+        "pesan": ("Belum ada nilai yang bisa dihitung." if ipk is None else ""),
+    }
+
+
+def rekap_semester(daftar_semester: list[dict], skala: dict | None = None) -> list[dict]:
+    """Tabel rekap: IP tiap semester dan IPK kumulatif sampai semester itu."""
+    skala = skala or SKALA_DEFAULT
+    semester_list = list(daftar_semester or [])
+    hasil = []
+    for i, sem in enumerate(semester_list):
+        t = ip_semester(sem.get("mk", []), skala)
+        kum = ipk_kumulatif(semester_list[: i + 1], skala)
+        hasil.append({
+            "nama": sem.get("nama", f"Semester {i + 1}"),
+            "sks": t["sks_bernilai"],
+            "ip": t["ip"],
+            "ipk": kum["ipk"],
+        })
+    return hasil
+
+
+# ---------------------------------------------------------------------------
+# 3) NILAI AKHIR BERBASIS KOMPONEN
+# ---------------------------------------------------------------------------
+def _angka_nilai(nilai) -> float | None:
+    """Nilai komponen 0–100; None/kosong berarti belum dinilai."""
+    if nilai is None:
+        return None
+    if isinstance(nilai, str):
+        nilai = nilai.strip()
+        if nilai == "":
+            return None
+    try:
+        return max(0.0, min(100.0, float(nilai)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _bobot_persen(bobot) -> float:
+    try:
+        return max(0.0, float(bobot))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def hitung_nilai_akhir(komponen: list[dict]) -> dict:
+    """Menghitung nilai akhir dari komponen penilaian berbobot.
+
+    Rumus: nilai akhir = Σ(bobot% × nilai) ÷ 100.
+    Komponen yang belum ada nilainya dianggap belum dinilai (bobotnya masuk
+    "bobot sisa" untuk perhitungan nilai minimum).
+    """
+    total_bobot = 0.0
+    bobot_ada = 0.0
+    bobot_sisa = 0.0
+    kontribusi = 0.0
+    rincian = []
+
+    for item in komponen or []:
+        nama = str(item.get("nama", "") or "").strip() or "(tanpa nama)"
+        bobot = _bobot_persen(item.get("bobot"))
+        nilai = _angka_nilai(item.get("nilai"))
+        total_bobot += bobot
+        if nilai is None:
+            bobot_sisa += bobot
+            kontribusi_komponen = 0.0
+        else:
+            bobot_ada += bobot
+            kontribusi_komponen = bobot * nilai / 100.0
+            kontribusi += kontribusi_komponen
+        rincian.append({
+            "nama": nama,
+            "bobot": bobot,
+            "nilai": nilai,
+            "kontribusi": kontribusi_komponen,
+            "sudah_dinilai": nilai is not None,
+        })
+
+    # Persentase kontribusi tiap komponen terhadap nilai akhir sementara.
+    for r in rincian:
+        r["persen"] = ((r["kontribusi"] / kontribusi * 100.0)
+                       if (r["sudah_dinilai"] and kontribusi > 0) else None)
+
+    selisih = total_bobot - 100.0
+    if not komponen:
+        status_bobot, pesan_bobot = "kosong", "Belum ada komponen penilaian."
+    elif abs(selisih) <= 0.01:
+        status_bobot, pesan_bobot = "pas", "Total bobot komponen sudah 100%."
+    elif selisih > 0:
+        status_bobot = "lebih"
+        pesan_bobot = (f"Total bobot {total_bobot:g}% — melebihi 100%. "
+                       "Periksa kembali bobot komponen.")
+    else:
+        status_bobot = "kurang"
+        pesan_bobot = (f"Total bobot {total_bobot:g}% — belum 100%. "
+                       "Periksa kembali bobot komponen.")
+
+    lengkap = bool(komponen) and bobot_sisa <= 0.01
+    return {
+        "nilai_akhir": kontribusi,
+        "total_bobot": total_bobot,
+        "bobot_ada": bobot_ada,
+        "bobot_sisa": bobot_sisa,
+        "lengkap": lengkap,
+        "ada_komponen": bool(komponen),
+        "status_bobot": status_bobot,
+        "pesan_bobot": pesan_bobot,
+        "rincian": rincian,
+    }
+
+
+def konversi_huruf(nilai_akhir: float | None, ambang: dict | None = None) -> str:
+    """Mengubah nilai akhir (0–100) menjadi indeks huruf memakai ambang."""
+    ambang = ambang or AMBANG_DEFAULT
+    if nilai_akhir is None:
+        return NILAI_KOSONG
+    urut = sorted(ambang.items(), key=lambda kv: float(kv[1]), reverse=True)
+    for huruf, batas in urut:
+        if float(nilai_akhir) >= float(batas):
+            return huruf
+    return urut[-1][0] if urut else NILAI_KOSONG
+
+
+def status_kelulusan(nilai_akhir: float | None, ambang: dict | None = None,
+                     lengkap: bool = True) -> str:
+    """Status mata kuliah: 'Lulus', 'Tidak lulus', atau 'Belum lengkap'."""
+    if not lengkap or nilai_akhir is None:
+        return "Belum lengkap"
+    huruf = konversi_huruf(nilai_akhir, ambang)
+    return "Tidak lulus" if huruf == "E" else "Lulus"
+
+
+# ---------------------------------------------------------------------------
+# 4) NILAI MINIMUM KOMPONEN YANG BELUM DINILAI
+# ---------------------------------------------------------------------------
+def nilai_minimum_dibutuhkan(komponen: list[dict], ambang: dict | None = None,
+                             skala: dict | None = None) -> list[dict]:
+    """Nilai rata-rata minimum pada komponen sisa agar tiap huruf tercapai.
+
+    Rumus:
+        butuh = (ambang − kontribusi komponen yang sudah dinilai)
+                ÷ (bobot sisa ÷ 100)
+
+    Tiap baris hasil berisi huruf, ambang, nilai minimum, dan pesan status:
+    "angka", "tercapai", "tidak_mungkin", atau "tidak_ada_sisa".
+    """
+    ambang = ambang or AMBANG_DEFAULT
+    skala = skala or SKALA_DEFAULT
+    hasil = hitung_nilai_akhir(komponen)
+    kontribusi_ada = hasil["nilai_akhir"]
+    bobot_sisa = hasil["bobot_sisa"]
+
+    baris = []
+    for huruf in huruf_terurut(skala)[::-1]:  # urut A, AB, B, ...
+        batas = float(ambang.get(huruf, 0))
+        if bobot_sisa <= 0.01:
+            status = "tidak_ada_sisa"
+            nilai, pesan = None, "Semua komponen sudah dinilai."
+        else:
+            butuh = (batas - kontribusi_ada) / (bobot_sisa / 100.0)
+            if kontribusi_ada >= batas:
+                status, nilai = "tercapai", 0.0
+                pesan = "Sudah tercapai dengan nilai yang ada."
+            elif butuh > 100.0:
+                status, nilai = "tidak_mungkin", butuh
+                pesan = (f"Tidak mungkin: butuh {butuh:.1f} pada komponen sisa "
+                         "(maksimal 100).")
+            else:
+                status, nilai = "angka", butuh
+                pesan = f"Butuh rata-rata {butuh:.2f} pada komponen sisa."
+        baris.append({
+            "huruf": huruf,
+            "ambang": batas,
+            "nilai_minimum": nilai,
+            "status": status,
+            "pesan": pesan,
+        })
+    return baris
+
+
+# ---------------------------------------------------------------------------
+# 5) IPK MAKSIMUM SEMESTER DEPAN
+# ---------------------------------------------------------------------------
+def ipk_maksimum(total_sks: float, total_mutu: float, sks_depan: float,
+                 bobot_maks: float | None = None) -> float | None:
+    """IPK maksimum yang mungkin dicapai setelah semester depan.
+
+    Rumus: (total mutu + 4 × SKS semester depan) ÷ (total SKS + SKS depan).
+    Angka 4 memakai bobot tertinggi pada skala (default 4.0).
+    Mengembalikan None bila total SKS + SKS depan = 0 (pembagian nol).
+    """
+    total_sks = sks_valid(total_sks)
+    sks_depan = sks_valid(sks_depan)
+    if bobot_maks is None:
+        bobot_maks = max(float(v) for v in SKALA_DEFAULT.values())
+    penyebut = total_sks + sks_depan
+    if penyebut <= 0:
+        return None
+    return (float(total_mutu) + float(bobot_maks) * sks_depan) / penyebut
+
+
+def format_angka(nilai: float | None, desimal: int = 2) -> str:
+    """Membantu tampilan: angka dibulatkan; None menjadi '-'. (opsional)"""
+    if nilai is None:
+        return "-"
+    return f"{float(nilai):.{int(desimal)}f}"
+
+
+# ---------------------------------------------------------------------------
+# 7) TAMBAHAN UNTUK HALAMAN DASHBOARD (RINGKASAN STUDI)
+# ---------------------------------------------------------------------------
+# Batas default SKS per semester (sesuaikan dengan aturan kampus) dan target
+# total SKS kelulusan default.
+BATAS_SKS_SEMESTER_DEFAULT = 24
+TARGET_SKS_KELULUSAN_DEFAULT = 144
+SKS_SEMESTER_DEPAN_DEFAULT = 20
+
+# Predikat kelulusan berdasarkan IPK (dari yang tertinggi ke terendah).
+PREDIKAT_DEFAULT = [
+    ("Cumlaude", 3.51),
+    ("Sangat Memuaskan", 3.01),
+    ("Memuaskan", 2.76),
+    ("Cukup", 2.00),
+    ("Kurang", 0.00),
+]
+
+
+def total_sks_lulus(daftar_semester: list[dict], skala: dict | None = None) -> float:
+    """Total SKS yang sudah lulus (nilai bukan E), memakai percobaan terakhir.
+
+    Aturan sama seperti IPK: nama mata kuliah yang sama (tanpa beda huruf
+    besar/kecil & spasi) hanya dihitung sekali memakai nilai paling akhir.
+    Nilai "-" (belum dinilai) dan nilai E tidak dihitung lulus.
+    """
+    skala = skala or SKALA_DEFAULT
+    terakhir: dict[str, dict] = {}
+    tanpa_nama: list[dict] = []
+    for sem in daftar_semester or []:
+        for mk in sem.get("mk", []) or []:
+            bobot = bobot_dari(mk.get("nilai"), skala)
+            sks = sks_valid(mk.get("sks"))
+            if bobot is None or sks <= 0:
+                continue  # belum dinilai / tidak valid → tidak dihitung
+            kunci = normalisasi_nama(mk.get("nama"))
+            data = {"sks": sks, "nilai": str(mk.get("nilai")).strip().upper()}
+            if not kunci:
+                tanpa_nama.append(data)
+            else:
+                terakhir[kunci] = data
+    total = 0.0
+    for data in list(terakhir.values()) + tanpa_nama:
+        if data["nilai"] != "E":
+            total += data["sks"]
+    return total
+
+
+def predikat_dari_ipk(ipk: float | None) -> str:
+    """Predikat kelulusan dari IPK; '-' bila IPK belum ada."""
+    if ipk is None:
+        return NILAI_KOSONG
+    for nama, batas in PREDIKAT_DEFAULT:
+        if float(ipk) >= float(batas):
+            return nama
+    return "Kurang"
+
+
+def selisih_ipk(ipk: float | None, target_ipk: float | None) -> float | None:
+    """Selisih IPK terhadap target (positif = sudah melewati target)."""
+    if ipk is None or target_ipk is None:
+        return None
+    return float(ipk) - float(target_ipk)
+
+
+def ip_dibutuhkan_target(total_sks: float, total_mutu: float,
+                         target_ipk: float, sks_depan: float,
+                         bobot_maks: float | None = None) -> dict:
+    """IP yang dibutuhkan semester depan agar target IPK tercapai.
+
+    Rumus: (target × (SKS kini + SKS depan) − total mutu) ÷ SKS depan.
+    IPK maksimum = (total mutu + bobot_maks × SKS depan) ÷ total SKS baru.
+    Bila SKS depan 0 → ip_dibutuhkan None (pembagian nol) dengan pesan.
+    Bila target melampaui kemampuan → bisa=False dengan pesan jelas.
+    """
+    total_sks = sks_valid(total_sks)
+    sks_depan = sks_valid(sks_depan)
+    try:
+        target_ipk = float(target_ipk)
+    except (TypeError, ValueError):
+        target_ipk = 0.0
+    if bobot_maks is None:
+        bobot_maks = max(float(v) for v in SKALA_DEFAULT.values())
+
+    if sks_depan <= 0:
+        return {
+            "ip_dibutuhkan": None,
+            "ip_dibutuhkan_mentah": None,
+            "ipk_maksimum": ipk_maksimum(total_sks, total_mutu, 0, bobot_maks),
+            "bisa": False,
+            "pesan": "SKS semester depan belum diisi (pembagian nol).",
+        }
+
+    total_baru = total_sks + sks_depan
+    maks = ipk_maksimum(total_sks, total_mutu, sks_depan, bobot_maks)
+    butuh = (target_ipk * total_baru - float(total_mutu)) / sks_depan
+
+    if butuh > float(bobot_maks) + 1e-9:
+        return {
+            "ip_dibutuhkan": None,
+            "ip_dibutuhkan_mentah": butuh,
+            "ipk_maksimum": maks,
+            "bisa": False,
+            "pesan": (f"Target {target_ipk:.2f} belum bisa dicapai dalam satu "
+                      f"semester: butuh IP {butuh:.2f}, di atas batas "
+                      f"{float(bobot_maks):.2f}."),
+        }
+    if butuh <= 0:
+        return {
+            "ip_dibutuhkan": 0.0,
+            "ip_dibutuhkan_mentah": butuh,
+            "ipk_maksimum": maks,
+            "bisa": True,
+            "pesan": "Target sudah tercapai dengan IPK saat ini.",
+        }
+    return {
+        "ip_dibutuhkan": butuh,
+        "ip_dibutuhkan_mentah": butuh,
+        "ipk_maksimum": maks,
+        "bisa": True,
+        "pesan": (f"Butuh IP sekitar {butuh:.2f} pada {sks_depan:g} SKS "
+                  "semester depan."),
+    }
+
+
+def metrik_dashboard(daftar_semester: list[dict], skala: dict | None = None,
+                     target_ipk: float = 3.5,
+                     sks_depan: float = SKS_SEMESTER_DEPAN_DEFAULT,
+                     batas_sks: float = BATAS_SKS_SEMESTER_DEFAULT) -> dict:
+    """Mengumpulkan semua metrik utama untuk halaman Dashboard/Ringkasan Studi."""
+    skala = skala or SKALA_DEFAULT
+    daftar_semester = list(daftar_semester or [])
+    maks_bobot = max(float(v) for v in skala.values()) if skala else 4.0
+
+    # Semester aktif = semester terakhir yang ada di data.
+    aktif = daftar_semester[-1] if daftar_semester else {"nama": "", "mk": []}
+    hasil_ip = ip_semester(aktif.get("mk", []), skala)
+    cum = ipk_kumulatif(daftar_semester, skala)
+    lulus = total_sks_lulus(daftar_semester, skala)
+    target = float(target_ipk or 0)
+    rencana = ip_dibutuhkan_target(cum["total_sks"], cum["total_mutu"],
+                                   target, sks_depan, maks_bobot)
+    beban = sum(sks_valid(mk.get("sks")) for mk in (aktif.get("mk", []) or []))
+    try:
+        batas = float(batas_sks)
+    except (TypeError, ValueError):
+        batas = float(BATAS_SKS_SEMESTER_DEFAULT)
+
+    ipk = cum["ipk"]
+    return {
+        "nama_semester": aktif.get("nama", ""),
+        "ip_semester": hasil_ip["ip"],
+        "ipk": ipk,
+        "sks_lulus": lulus,
+        "total_sks": cum["total_sks"],
+        "total_mutu": cum["total_mutu"],
+        "target_ipk": target,
+        "sks_depan": sks_valid(sks_depan),
+        "ip_dibutuhkan": rencana["ip_dibutuhkan"],
+        "ip_dibutuhkan_mentah": rencana["ip_dibutuhkan_mentah"],
+        "ipk_maksimum": rencana["ipk_maksimum"],
+        "bisa_target": rencana["bisa"],
+        "pesan_ip": rencana["pesan"],
+        "selisih_ipk": selisih_ipk(ipk, target),
+        "predikat": predikat_dari_ipk(ipk),
+        "beban_sks_aktif": beban,
+        "batas_sks": batas,
+        "beban_lebih": beban > batas,
+        "ada_data": ipk is not None,
+        "bobot_maks": maks_bobot,
+    }
+
+
+def _dampak_naik_satu_tingkat(daftar_mk: list[dict], skala: dict) -> dict | None:
+    """Mata kuliah di satu semester dengan dampak kenaikan 1 tingkat terbesar."""
+    t = ip_semester(daftar_mk, skala)
+    if t["sks_bernilai"] <= 0:
+        return None
+    urut = huruf_terurut(skala)
+    terbaik = None
+    for mk in daftar_mk or []:
+        bobot = bobot_dari(mk.get("nilai"), skala)
+        sks = sks_valid(mk.get("sks"))
+        if bobot is None or sks <= 0:
+            continue
+        nama = str(mk.get("nama", "") or "").strip() or "(tanpa nama)"
+        huruf_sekarang = str(mk.get("nilai")).strip().upper()
+        if huruf_sekarang not in urut:
+            continue
+        pos = urut.index(huruf_sekarang)
+        if pos + 1 >= len(urut):
+            continue  # sudah nilai tertinggi
+        huruf_naik = urut[pos + 1]
+        delta = sks * (float(skala[huruf_naik]) - bobot) / t["sks_bernilai"]
+        if delta <= 0:
+            continue
+        if terbaik is None or delta > terbaik["delta"]:
+            terbaik = {"nama": nama, "delta": delta, "naik_ke": huruf_naik}
+    return terbaik
+
+
+def catatan_otomatis(daftar_semester: list[dict], skala: dict | None = None,
+                     target_ipk: float = 3.5,
+                     sks_depan: float = SKS_SEMESTER_DEPAN_DEFAULT,
+                     batas_sks: float = BATAS_SKS_SEMESTER_DEFAULT) -> list[str]:
+    """Membuat 2–4 kalimat catatan bahasa Indonesia dari data pengguna."""
+    skala = skala or SKALA_DEFAULT
+    m = metrik_dashboard(daftar_semester, skala, target_ipk, sks_depan, batas_sks)
+    if not m["ada_data"]:
+        return [
+            "Belum ada nilai yang bisa dirangkum untuk saat ini.",
+            "Isi nilai mata kuliah di menu IP Semester agar catatan otomatis muncul.",
+        ]
+
+    kalimat: list[str] = []
+    daftar = list(daftar_semester or [])
+    aktif = daftar[-1] if daftar else {"mk": []}
+
+    dampak = _dampak_naik_satu_tingkat(aktif.get("mk", []), skala)
+    if dampak:
+        kalimat.append(
+            f"Jika nilai {dampak['nama']} naik menjadi {dampak['naik_ke']}, "
+            f"IP semester aktif berpotensi bertambah sekitar {dampak['delta']:+.3f}."
+        )
+
+    if m["ipk"] is not None:
+        sel = m["selisih_ipk"]
+        if sel is not None and sel < -0.005:
+            kalimat.append(
+                f"IPK kamu {m['ipk']:.2f}, masih kurang {abs(sel):.2f} poin dari "
+                f"target {m['target_ipk']:.2f}."
+            )
+        elif sel is not None and sel > 0.005:
+            kalimat.append(
+                f"IPK kamu {m['ipk']:.2f}, sudah melewati target "
+                f"{m['target_ipk']:.2f} sebesar {sel:.2f} poin."
+            )
+        else:
+            kalimat.append(
+                f"IPK kamu {m['ipk']:.2f} sudah tepat di target "
+                f"{m['target_ipk']:.2f}."
+            )
+
+    if m["ip_dibutuhkan"] is not None and m["ip_dibutuhkan"] > 0:
+        kalimat.append(
+            f"Dengan {m['sks_depan']:g} SKS semester depan, kamu butuh IP sekitar "
+            f"{m['ip_dibutuhkan']:.2f} agar target IPK tercapai."
+        )
+    elif not m["bisa_target"]:
+        kalimat.append(m["pesan_ip"])
+
+    if m["beban_lebih"]:
+        kalimat.append(
+            f"Beban {m['beban_sks_aktif']:g} SKS semester ini melebihi batas "
+            f"{m['batas_sks']:g} SKS, sebaiknya dikurangi."
+        )
+    else:
+        kalimat.append(
+            f"Beban {m['beban_sks_aktif']:g} SKS semester ini masih dalam batas "
+            f"{m['batas_sks']:g} SKS."
+        )
+    return kalimat[:4]
+
+
+def progres_studi(sks_lulus: float, target_sks_kelulusan: float | None) -> dict:
+    """Persentase progres SKS lulus terhadap target total SKS kelulusan.
+
+    Bila target belum diisi (None/<=0): persen None dan pesan meminta mengisi.
+    """
+    pesan_kosong = "Isi total SKS kelulusan di Pengaturan"
+    try:
+        target = float(target_sks_kelulusan) if target_sks_kelulusan is not None else 0.0
+    except (TypeError, ValueError):
+        target = 0.0
+    if target <= 0:
+        return {"persen": None, "sisa": None, "pesan": pesan_kosong}
+    sks = sks_valid(sks_lulus)
+    persen = min(100.0, sks / target * 100.0)
+    return {"persen": persen, "sisa": max(0.0, target - sks), "pesan": ""}
+
+
+def data_tren(daftar_semester: list[dict], skala: dict | None = None,
+              target_ipk: float | None = None) -> list[dict]:
+    """Data grafik tren: IP per semester dan IPK kumulatif sampai semester itu.
+
+    Semester yang belum punya nilai bernilai tidak diikutkan. Hasil kosong
+    berarti belum ada data semester yang bisa digambar.
+    """
+    skala = skala or SKALA_DEFAULT
+    rekap = rekap_semester(daftar_semester, skala)
+    hasil = []
+    for r in rekap:
+        if r["ip"] is None and r["ipk"] is None:
+            continue
+        hasil.append({
+            "semester": r["nama"],
+            "ip": r["ip"],
+            "ipk": r["ipk"],
+            "target": float(target_ipk) if target_ipk is not None else None,
+        })
+    return hasil
+
+
+def buat_ringkasan_teks(profil: dict | None, daftar_semester: list[dict],
+                        skala: dict | None = None,
+                        target_sks_kelulusan: float | None = None) -> str:
+    """Membuat isi file .txt ringkasan studi (metrik utama + catatan)."""
+    profil = profil or {}
+    skala = skala or SKALA_DEFAULT
+    m = metrik_dashboard(daftar_semester, skala,
+                         float(profil.get("target_ipk", 3.5) or 0))
+    prog = progres_studi(m["sks_lulus"], target_sks_kelulusan)
+
+    def angka(nilai):
+        return format_angka(nilai, 2)
+
+    baris = [
+        "Ringkasan Studi — MyGPA",
+        "=" * 32,
+        f"Nama              : {profil.get('nama', '') or '-'}",
+        f"Program studi     : {profil.get('prodi', '') or '-'}",
+        f"Target IPK        : {angka(m['target_ipk'])}",
+        f"Semester aktif    : {m['nama_semester'] or '-'}",
+        f"IP semester aktif : {angka(m['ip_semester'])}",
+        f"IPK kumulatif     : {angka(m['ipk'])}",
+        f"Total SKS lulus   : {m['sks_lulus']:g}",
+        f"Selisih ke target : {angka(m['selisih_ipk'])}",
+        f"Predikat          : {m['predikat']}",
+        f"IP dibutuhkan (semester depan): "
+        f"{angka(m['ip_dibutuhkan']) if m['ip_dibutuhkan'] is not None else '-'}",
+        f"IPK maksimum semester depan    : {angka(m['ipk_maksimum'])}",
+    ]
+    if prog["persen"] is None:
+        baris.append("Progres studi     : -")
+    else:
+        baris.append(f"Progres studi     : {m['sks_lulus']:g} / "
+                     f"{float(target_sks_kelulusan):g} SKS "
+                     f"({prog['persen']:.1f}%)")
+    baris.append("")
+    baris.append("Catatan Otomatis:")
+    for kalimat in catatan_otomatis(daftar_semester, skala, m["target_ipk"]):
+        baris.append(f"- {kalimat}")
+    return "\n".join(baris) + "\n"

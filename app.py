@@ -1,607 +1,1125 @@
 """
-My GPA — Kalkulator Nilai, IP, IPK & Target Akademik
-====================================================
-Aplikasi web Streamlit untuk mahasiswa Universitas Muhammadiyah Surakarta.
+app.py — Antarmuka Streamlit aplikasi MyGPA.
 
-Tanpa login/sign in: pengguna langsung memakai kalkulator. Data tiap
-pengunjung disimpan di database SQLite (tabel kalkulator_state) dengan ID
-tamu acak yang tercantum di URL (?tamu=...). Data orang lain tidak bisa
-diakses dari sesi tamu ini.
+Isi file ini:
+- Konfigurasi halaman & tema sederhana
+- Navigasi sidebar berkelompok (Utama, Hitung, Rencana, Lainnya) memakai
+  st.navigation + kotak pencarian menu
+- Semua data dibaca/ditulis lewat db.py (SQLite), bukan hanya session_state
+- Semua perhitungan memakai fungsi murni di calc.py
 
-Halaman: Beranda, Dashboard, IP Semester, IPK Kumulatif, Nilai Akhir,
-Simulator, Target Akademik, Perencana, Analisis, Pengaturan.
-
-Cara menjalankan:
-    pip install -r requirements.txt
-    streamlit run app.py
+Jalankan: streamlit run app.py
 """
 
-import json
-import os
-import re
-import sqlite3
-import uuid
-from datetime import datetime
-from pathlib import Path
+from __future__ import annotations
 
+import json
+
+import altair as alt
+import pandas as pd
 import streamlit as st
 
-import hitung as mod_hitung
-import kalkulator_ui as ui
+import calc
+import db
 
 # ---------------------------------------------------------------------------
-# 1. KONFIGURASI HALAMAN
+# KONFIGURASI HALAMAN & DATABASE
 # ---------------------------------------------------------------------------
 st.set_page_config(
-    page_title="My GPA — Kalkulator IPK & Target Akademik",
+    page_title="MyGPA — Kalkulator IP & IPK",
     page_icon="🎓",
     layout="wide",
-    initial_sidebar_state="expanded",
 )
 
-# ---------------------------------------------------------------------------
-# 1a. TAMPILAN TEMA PKM
-# ---------------------------------------------------------------------------
-TEMA_BARU_CSS = """<style>
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+# Membuat tabel database + baris default saat aplikasi pertama kali jalan.
+db.siapkan_database()
+# Tabel setelan studi/dashboard (target SKS kelulusan, preferensi tampilan).
+db.siapkan_tabel_studi()
 
-html, body, [class*="css"], .stApp, button, input, textarea, select {
-    font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+# ---------------------------------------------------------------------------
+# TEMA WARNA CERAH & PENGATURAN JARAK (CSS)
+# ---------------------------------------------------------------------------
+# Warna utama: biru langit cerah, aksen kuning matahari & hijau mint, latar
+# putih kebiruan. Aturan jarak (padding/margin/gap) dirapikan agar halaman
+# terasa lega tapi tetap padat.
+TEMA_CERAH_CSS = """<style>
+:root {
+    --cerah-biru: #1e88e5;
+    --cerah-biru-muda: #e3f2fd;
+    --cerah-kuning: #ffca28;
+    --cerah-mint: #26c6da;
+    --cerah-hijau: #43a047;
+    --cerah-merah: #e53935;
+    --cerah-teks: #102a43;
+    --cerah-abu: #486581;
 }
 
+/* Latar halaman cerah dengan gradasi lembut */
 .stApp {
     background:
-        radial-gradient(1100px 550px at 8% -8%, rgba(99, 102, 241, 0.16), transparent 60%),
-        radial-gradient(900px 500px at 100% 0%, rgba(168, 85, 247, 0.14), transparent 55%),
-        linear-gradient(180deg, #f8faff 0%, #eef2ff 100%);
-    color: #1e1b4b;
+        radial-gradient(900px 420px at 100% -10%, rgba(255, 202, 40, 0.18), transparent 60%),
+        radial-gradient(800px 420px at 0% 0%, rgba(38, 198, 218, 0.16), transparent 60%),
+        linear-gradient(180deg, #f7fbff 0%, #eaf6ff 55%, #f1fbf6 100%);
+    color: var(--cerah-teks);
 }
 
+/* Garis warna cerah di tepi atas */
 .stApp::before {
     content: "";
     position: fixed;
     top: 0; left: 0; right: 0;
-    height: 5px;
-    background: linear-gradient(90deg, #4f46e5, #a855f7 50%, #ec4899);
+    height: 4px;
+    background: linear-gradient(90deg, var(--cerah-biru), var(--cerah-mint) 50%, var(--cerah-kuning));
     z-index: 999999;
 }
 
-header[data-testid="stHeader"] {
-    background: transparent;
-}
-
+/* Jarak konten utama: tidak menempel ke tepi, tetap nyaman dibaca */
 .block-container, [data-testid="stMainBlockContainer"] {
     max-width: 1180px;
-    padding-top: 1.4rem;
-    padding-bottom: 3rem;
+    padding-top: 1.8rem;
+    padding-bottom: 3.2rem;
+    padding-left: 2.2rem;
+    padding-right: 2.2rem;
 }
 
-/* ---------- Judul & teks ---------- */
+/* Judul & teks */
 h1 {
-    color: #312e81;
-    font-weight: 800;
-    letter-spacing: -0.025em;
+    color: #0b4f8a;
+    letter-spacing: -0.02em;
 }
-
 h2, h3 {
-    color: #3730a3;
-    font-weight: 700;
-    letter-spacing: -0.015em;
+    color: #0d5c9e;
 }
-
 p, li, label, .stMarkdown {
-    color: #312e81;
+    color: var(--cerah-teks);
 }
-
 .stCaption, [data-testid="stCaptionContainer"] {
-    color: #6366f1;
+    color: var(--cerah-abu);
 }
-
 hr {
-    border-color: #dbe4ff;
+    border-color: #d6e9ff;
+    margin: 1.1rem 0;
 }
 
-/* ---------- Banner ---------- */
-[data-testid="stImage"] img {
-    border-radius: 22px;
-    border: 1px solid rgba(99, 102, 241, 0.22);
-    box-shadow: 0 22px 45px -26px rgba(49, 46, 129, 0.55);
+/* ---------- Sidebar cerah ---------- */
+[data-testid="stSidebar"] {
+    background: linear-gradient(180deg, #ffffff 0%, #eaf6ff 100%);
+    border-right: 1px solid #d6e9ff;
 }
-
-/* ---------- Tab berbentuk pil ---------- */
-.stTabs [data-baseweb="tab-list"] {
-    gap: 0.45rem;
-    flex-wrap: wrap;
-    padding-bottom: 0.35rem;
-    border-bottom: 0;
+[data-testid="stSidebarUserContent"] {
+    padding: 1.1rem 0.9rem 1.4rem;
 }
-
-.stTabs [data-baseweb="tab"] {
-    height: auto;
-    min-height: 0;
-    padding: 0.55rem 0.95rem;
-    border-radius: 999px;
-    background: #eef2ff;
-    color: #3730a3;
-    border: 1px solid #dbe4ff;
-    transition: all 0.18s ease;
-}
-
-.stTabs [data-baseweb="tab"] p {
-    font-weight: 600;
-    font-size: 0.9rem;
-    color: inherit;
-}
-
-.stTabs [data-baseweb="tab"]:hover {
-    background: #e0e7ff;
-    border-color: #a5b4fc;
-}
-
-.stTabs [data-baseweb="tab"][aria-selected="true"] {
-    background: linear-gradient(135deg, #4f46e5, #9333ea);
-    color: #ffffff;
-    border-color: transparent;
-    box-shadow: 0 10px 20px -12px rgba(79, 70, 229, 0.85);
-}
-
-.stTabs [data-baseweb="tab"][aria-selected="true"] p {
-    color: #ffffff;
-}
-
-.stTabs [data-baseweb="tab-highlight"],
-.stTabs [data-baseweb="tab-border"] {
-    display: none;
-}
-
-/* ---------- Form & input ---------- */
-[data-testid="stForm"] {
-    background: rgba(255, 255, 255, 0.88);
-    backdrop-filter: blur(10px);
-    border: 1px solid #dbe4ff;
-    border-radius: 20px;
-    padding: 1.15rem 1.15rem 0.55rem;
-    box-shadow: 0 18px 38px -26px rgba(49, 46, 129, 0.5);
-}
-
-[data-baseweb="input"] > div,
-[data-baseweb="textarea"] > div,
-[data-baseweb="select"] > div {
-    border-radius: 12px !important;
-    border-color: #c7d2fe !important;
-    background: #ffffff !important;
-}
-
-[data-baseweb="input"]:focus-within,
-[data-baseweb="textarea"]:focus-within,
-[data-baseweb="select"]:focus-within {
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.18);
+/* Kotak pencarian menu */
+[data-testid="stSidebar"] [data-baseweb="input"] > div {
     border-radius: 12px;
+    border-color: #bfe0ff;
+    background: #ffffff;
+}
+/* Label grup menu (Utama / Hitung / Rencana / Lainnya) */
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] strong {
+    display: block;
+    font-size: 0.76rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--cerah-biru);
+    margin-top: 0.85rem;
+    margin-bottom: 0.15rem;
+}
+/* Tombol menu di sidebar */
+[data-testid="stSidebar"] .stButton > button {
+    background: #ffffff;
+    border: 1px solid #cde4ff;
+    color: var(--cerah-teks);
+    border-radius: 12px;
+    padding: 0.5rem 0.8rem;
+    margin-bottom: 0.35rem;
+    font-weight: 600;
+    box-shadow: 0 1px 0 rgba(30, 136, 229, 0.06);
+    transition: all 0.16s ease;
+}
+[data-testid="stSidebar"] .stButton > button:hover {
+    background: var(--cerah-biru-muda);
+    border-color: var(--cerah-biru);
+    color: #0b4f8a;
+    transform: translateY(-1px);
+    box-shadow: 0 6px 14px -8px rgba(30, 136, 229, 0.55);
 }
 
-/* ---------- Tombol ---------- */
-.stButton > button,
-.stDownloadButton > button,
+/* ---------- Tombol utama ---------- */
+.stButton > button, .stDownloadButton > button,
 [data-testid="stFormSubmitButton"] > button {
     border-radius: 12px;
     font-weight: 700;
-    border-color: #c7d2fe;
+    border-color: #bfe0ff;
     transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
 }
-
-.stButton > button:hover,
-.stDownloadButton > button:hover,
+.stButton > button:hover, .stDownloadButton > button:hover,
 [data-testid="stFormSubmitButton"] > button:hover {
     transform: translateY(-1px);
-    border-color: #818cf8;
+    border-color: var(--cerah-biru);
 }
-
-[data-testid="stFormSubmitButton"] > button[kind="primaryFormSubmit"],
-[data-testid="stFormSubmitButton"] > button[kind="primary"],
 .stButton > button[kind="primary"],
-.stDownloadButton > button[kind="primary"] {
-    background: linear-gradient(135deg, #4f46e5, #9333ea);
+.stDownloadButton > button[kind="primary"],
+[data-testid="stFormSubmitButton"] > button[kind="primary"],
+[data-testid="stFormSubmitButton"] > button[kind="primaryFormSubmit"] {
+    background: linear-gradient(135deg, var(--cerah-biru), var(--cerah-mint));
     border: 0;
     color: #ffffff;
-    box-shadow: 0 12px 24px -12px rgba(79, 70, 229, 0.8);
+    box-shadow: 0 10px 20px -12px rgba(30, 136, 229, 0.8);
 }
-
-[data-testid="stFormSubmitButton"] > button[kind="primaryFormSubmit"]:hover,
-[data-testid="stFormSubmitButton"] > button[kind="primary"]:hover,
 .stButton > button[kind="primary"]:hover,
-.stDownloadButton > button[kind="primary"]:hover {
+.stDownloadButton > button[kind="primary"]:hover,
+[data-testid="stFormSubmitButton"] > button[kind="primary"]:hover,
+[data-testid="stFormSubmitButton"] > button[kind="primaryFormSubmit"]:hover {
     filter: brightness(1.06);
-    box-shadow: 0 16px 30px -12px rgba(79, 70, 229, 0.9);
 }
 
-/* ---------- Kartu metrik ---------- */
+/* ---------- Kartu & metrik ---------- */
 [data-testid="stMetric"] {
-    background: linear-gradient(145deg, #ffffff 0%, #eef2ff 100%);
-    border: 1px solid #dbe4ff;
-    border-radius: 18px;
-    padding: 1rem 1.1rem;
-    box-shadow: 0 14px 28px -20px rgba(49, 46, 129, 0.55);
+    background: linear-gradient(150deg, #ffffff 0%, #f0f9ff 100%);
+    border: 1px solid #cfe8ff;
+    border-radius: 16px;
+    padding: 0.9rem 1rem;
+    box-shadow: 0 12px 24px -20px rgba(16, 42, 67, 0.45);
 }
-
 [data-testid="stMetricLabel"] {
-    color: #6366f1;
+    color: var(--cerah-abu);
     font-weight: 600;
 }
-
 [data-testid="stMetricValue"] {
-    color: #312e81;
+    color: #0b4f8a;
     font-weight: 800;
 }
-
-/* ---------- Progress bar ---------- */
-.stProgress > div > div > div > div {
-    background: linear-gradient(90deg, #4f46e5, #a855f7);
-    border-radius: 999px;
+[data-testid="stVerticalBlockBorderWrapper"] {
+    border-radius: 16px !important;
+    border-color: #d6e9ff !important;
+    background: rgba(255, 255, 255, 0.86);
 }
 
-.stProgress > div > div > div {
-    background: #e0e7ff;
-    border-radius: 999px;
-}
-
-/* ---------- Expander, tabel, alert ---------- */
-[data-testid="stExpander"] {
-    border: 1px solid #dbe4ff;
+/* ---------- Form, tabel, expander, alert ---------- */
+[data-testid="stForm"] {
+    background: rgba(255, 255, 255, 0.9);
+    border: 1px solid #d6e9ff;
     border-radius: 16px;
-    background: rgba(255, 255, 255, 0.82);
-    overflow: hidden;
+    padding: 1rem 1rem 0.6rem;
 }
-
+[data-baseweb="input"] > div,
+[data-baseweb="select"] > div {
+    border-radius: 10px !important;
+    border-color: #bfe0ff !important;
+    background: #ffffff !important;
+}
 [data-testid="stDataFrame"] {
-    border: 1px solid #dbe4ff;
-    border-radius: 16px;
-    overflow: hidden;
-    box-shadow: 0 12px 26px -22px rgba(49, 46, 129, 0.55);
-}
-
-[data-testid="stAlert"] {
+    border: 1px solid #d6e9ff;
     border-radius: 14px;
+    overflow: hidden;
+}
+[data-testid="stExpander"] {
+    border: 1px solid #d6e9ff;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.85);
+}
+[data-testid="stAlert"] {
+    border-radius: 12px;
 }
 
-/* ---------- Sidebar ---------- */
-[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #1e1b4b 0%, #312e81 55%, #4c1d95 100%);
+/* Jarak antar elemen utama sedikit lebih lega */
+[data-testid="stVerticalBlock"] {
+    gap: 0.7rem;
+}
+[data-testid="stForm"] [data-testid="stVerticalBlock"] {
+    gap: 0.55rem;
+}
+h1 + div, h2 + div, h3 + div {
+    margin-top: 0.25rem;
 }
 
-[data-testid="stSidebar"] .stMarkdown h3,
-[data-testid="stSidebar"] .stMarkdown p,
-[data-testid="stSidebar"] .stMarkdown {
-    color: #eef2ff;
-}
-
-[data-testid="stSidebar"] .stCaption,
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
-    color: #c7d2fe;
-}
-
-[data-testid="stSidebar"] hr {
-    border-color: rgba(255, 255, 255, 0.16);
-}
-
-[data-testid="stSidebar"] .stButton > button {
-    background: rgba(255, 255, 255, 0.1);
-    color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.24);
-}
-
-[data-testid="stSidebar"] .stButton > button:hover {
-    background: rgba(255, 255, 255, 0.18);
-    border-color: rgba(255, 255, 255, 0.45);
-}
-
-/* ---------- Responsif ---------- */
+/* Responsif */
 @media (max-width: 640px) {
     .block-container, [data-testid="stMainBlockContainer"] {
         padding-left: 0.9rem;
         padding-right: 0.9rem;
-    }
-    .stTabs [data-baseweb="tab"] {
-        padding: 0.45rem 0.7rem;
-    }
-    .stTabs [data-baseweb="tab"] p {
-        font-size: 0.8rem;
+        padding-top: 1.2rem;
     }
 }
 </style>"""
 
-def terapkan_tema() -> None:
-    """Menyisipkan CSS tema ke halaman."""
-    st.markdown(TEMA_BARU_CSS, unsafe_allow_html=True)
-
-
-terapkan_tema()
+st.markdown(TEMA_CERAH_CSS, unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
-# 1a-2. WARNA TEKS SIDEBAR (latar gelap → teks terang)
+# HELPER TAMPILAN
 # ---------------------------------------------------------------------------
-# Judul & label menu memakai putih (#FFFFFF); teks deskripsi dan label
-# "Navigasi" memakai abu-abu terang (#D0D0E0). Hanya menarget area sidebar,
-# area utama halaman tidak diubah.
-CSS_SIDEBAR_TERANG = """<style>
-[data-testid="stSidebar"] h1,
-[data-testid="stSidebar"] h2,
-[data-testid="stSidebar"] h3,
-[data-testid="stSidebar"] h4,
-[data-testid="stSidebar"] .stMarkdown h3,
-[data-testid="stSidebar"] .stMarkdown p,
-[data-testid="stSidebar"] .stMarkdown strong {
-    color: #FFFFFF !important;
-}
-
-/* Label "Navigasi" (label widget radio di sidebar) */
-[data-testid="stSidebar"] label,
-[data-testid="stSidebar"] [data-testid="stWidgetLabel"],
-[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {
-    color: #D0D0E0 !important;
-}
-
-/* Teks deskripsi di bawah judul */
-[data-testid="stSidebar"] .stCaption,
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"],
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {
-    color: #D0D0E0 !important;
-}
-
-/* Pilihan menu (radio): tidak dipilih maupun sedang dipilih */
-[data-testid="stSidebar"] [data-testid="stRadio"] p,
-[data-testid="stSidebar"] [data-testid="stRadio"] span,
-[data-testid="stSidebar"] [data-testid="stRadioOption"] p,
-[data-testid="stSidebar"] [data-testid="stRadioOption"] span {
-    color: #FFFFFF !important;
-}
-[data-testid="stSidebar"] [data-testid="stRadioOption"]:hover p,
-[data-testid="stSidebar"] [data-testid="stRadioOption"]:hover span {
-    color: #FFFFFF !important;
-}
-[data-testid="stSidebar"] [data-testid="stRadioOption"][aria-checked="true"] p,
-[data-testid="stSidebar"] [data-testid="stRadioOption"][aria-checked="true"] span {
-    color: #FFFFFF !important;
-    font-weight: 700;
-}
-</style>"""
-
-st.markdown(CSS_SIDEBAR_TERANG, unsafe_allow_html=True)
-
-# ---------------------------------------------------------------------------
-# 1b. HEADER BANNER
-# ---------------------------------------------------------------------------
-HEADER_IMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "banner.jpeg")
-if not os.path.exists(HEADER_IMAGE):
-    _alt = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        "IMAGE_DASPROG.jpeg")
-    if os.path.exists(_alt):
-        HEADER_IMAGE = _alt
-
-
-def tampilkan_header() -> None:
-    """Tampilkan gambar banner di bagian paling atas tampilan."""
-    if os.path.exists(HEADER_IMAGE):
-        st.image(HEADER_IMAGE, use_container_width=True)
-
-
-def set_flash(pesan: str, tipe: str = "success") -> None:
-    """Menyimpan pesan singkat agar tetap tampil setelah halaman di-reload."""
-    st.session_state["flash"] = (tipe, pesan)
-
-
-def tampilkan_flash() -> None:
-    """Menampilkan lalu menghapus pesan yang disimpan set_flash()."""
-    flash = st.session_state.pop("flash", None)
-    if flash:
-        tipe, pesan = flash
-        getattr(st, tipe if tipe in {"success", "warning", "error", "info"}
-                else "info")(pesan)
-
-
-def _hari_ini() -> str:
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-
-# ---------------------------------------------------------------------------
-# 2. DATABASE (SQLite)
-# ---------------------------------------------------------------------------
-# Database SQLite disimpan di folder aplikasi. Tabel lama (mahasiswa, nilai,
-# dosen) dibiarkan apa adanya agar data lama tidak rusak; kalkulator ini
-# memakai tabel kalkulator_state dengan kunci ID tamu.
-DB_PATH = Path(__file__).parent / "data_ipk_baru.db"
-
-
-def koneksi() -> sqlite3.Connection:
-    """Membuka koneksi database."""
-    conn = sqlite3.connect(DB_PATH, timeout=10)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
-@st.cache_resource
-def siapkan_database() -> bool:
-    """Membuat tabel database bila belum ada."""
-    with koneksi() as conn:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS mahasiswa (
-                nim           TEXT PRIMARY KEY,
-                nama          TEXT NOT NULL,
-                password_hash TEXT NOT NULL,
-                pertanyaan    TEXT,
-                jawaban_hash  TEXT
-            );
-            CREATE TABLE IF NOT EXISTS nilai (
-                id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                nim         TEXT NOT NULL,
-                semester    INTEGER NOT NULL,
-                mata_kuliah TEXT NOT NULL,
-                sks         INTEGER NOT NULL,
-                nilai       TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS dosen (
-                username      TEXT PRIMARY KEY,
-                nama          TEXT NOT NULL,
-                password_hash TEXT NOT NULL,
-                pertanyaan    TEXT,
-                jawaban_hash  TEXT
-            );
-            CREATE TABLE IF NOT EXISTS kalkulator_state (
-                nim        TEXT PRIMARY KEY,
-                data_json  TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-            """
-        )
-    return True
-
-
-# ---------------------------------------------------------------------------
-# 3. ID TAMU DAN STATE KALKULATOR
-# ---------------------------------------------------------------------------
-# Tanpa login: setiap pengunjung mendapat ID tamu acak yang disimpan di URL
-# (?tamu=...) sehingga data bisa dimuat ulang di browser yang sama.
-_ID_TAMU_BAKU = re.compile(r"^[a-f0-9]{12,32}$")
-
-
-def ambil_id_tamu() -> str:
-    """Mengambil/membuat ID tamu dari query parameter URL."""
-    lama = st.query_params.get("tamu")
-    if lama and _ID_TAMU_BAKU.match(str(lama)):
-        return str(lama)
-    baru = uuid.uuid4().hex[:16]
-    st.query_params["tamu"] = baru
-    return baru
-
-
-siapkan_database()
-
-
-def muat_state(kunci: str) -> dict:
-    """Membaca state kalkulator dari SQLite (default bila belum ada)."""
-    with koneksi() as conn:
-        row = conn.execute(
-            "SELECT data_json FROM kalkulator_state WHERE nim = ?", (kunci,)
-        ).fetchone()
-    if not row:
-        return mod_hitung.state_awal()
+def fmt(nilai, desimal: int = 2) -> str:
+    """Format angka untuk ditampilkan; None menjadi '-'."""
+    if nilai is None:
+        return "-"
     try:
-        return mod_hitung.gabung_default(json.loads(row["data_json"]))
-    except (ValueError, TypeError):
-        return mod_hitung.state_awal()
+        return f"{float(nilai):.{desimal}f}"
+    except (TypeError, ValueError):
+        return "-"
 
 
-def simpan_state_db(kunci: str, state: dict) -> None:
-    """Menyimpan state kalkulator ke SQLite."""
-    data = json.dumps(state, ensure_ascii=False)
-    with koneksi() as conn:
-        conn.execute(
-            "INSERT INTO kalkulator_state (nim, data_json, updated_at) "
-            "VALUES (?, ?, ?) "
-            "ON CONFLICT(nim) DO UPDATE SET data_json = excluded.data_json, "
-            "updated_at = excluded.updated_at",
-            (kunci, data, _hari_ini()),
-        )
+def pesan_flash() -> None:
+    """Menampilkan notifikasi singkat yang disimpan fungsi flash()."""
+    pesan = st.session_state.pop("flash", None)
+    if not pesan:
+        return
+    tipe, teks = pesan
+    fn = {"sukses": st.success, "peringatan": st.warning,
+          "galat": st.error}.get(tipe, st.info)
+    fn(teks)
 
 
-def state_tamu(id_tamu: str):
-    """Ambil state kalkulator tamu dari sesi; simpan() menulis ke SQLite."""
-    kunci = f"tamu_{id_tamu}"
-    if st.session_state.get("kalk_nim") != kunci:
-        ui.bersihkan_widget()
-        st.session_state.kalk_state = muat_state(kunci)
-        st.session_state.kalk_nim = kunci
-
-    def simpan(state: dict | None = None) -> None:
-        if state is not None:
-            st.session_state.kalk_state = state
-        simpan_state_db(kunci, st.session_state.kalk_state)
-
-    return st.session_state.kalk_state, simpan
+def flash(tipe: str, teks: str) -> None:
+    """Menyimpan notifikasi agar tetap tampil setelah rerun."""
+    st.session_state["flash"] = (tipe, teks)
 
 
-# ---------------------------------------------------------------------------
-# 4. ROUTER UTAMA (TANPA LOGIN)
-# ---------------------------------------------------------------------------
-tampilkan_header()
+def opsi_nilai(skala: dict, dengan_kosong: bool = True) -> list[str]:
+    """Pilihan nilai huruf untuk selectbox (A, AB, ..., E, plus '-')."""
+    urut = calc.huruf_terurut(skala)[::-1]  # A, AB, B, ...
+    return ([calc.NILAI_KOSONG] if dengan_kosong else []) + urut
 
-id_tamu = ambil_id_tamu()
-state, simpan = state_tamu(id_tamu)
 
-st.title("🎓 My GPA")
-st.caption("Kalkulator nilai, IP, IPK, dan target akademik — Universitas "
-           "Muhammadiyah Surakarta. Tanpa login, langsung pakai.")
-tampilkan_flash()
+# ===========================================================================
+# HALAMAN: BERANDA
+# ===========================================================================
+def hal_beranda() -> None:
+    st.title("🎓 MyGPA")
+    st.caption("Kalkulator IP semester, IPK kumulatif, dan nilai akhir mata "
+               "kuliah — sederhana dan tersimpan otomatis.")
 
-menu = [
-    "Beranda", "Dashboard", "IP Semester", "IPK Kumulatif", "Nilai Akhir",
-    "Simulator", "Target Akademik", "Perencana", "Analisis", "Pengaturan",
-]
-if st.session_state.get("kalk_halaman") not in menu:
-    st.session_state.kalk_halaman = "Beranda"
-# Pindah halaman dari tombol aksi cepat: dilakukan SEBELUM widget radio
-# dibuat (aman terhadap aturan session_state Streamlit).
-if st.session_state.get("_kalk_pindah") in menu:
-    st.session_state.kalk_halaman = st.session_state.pop("_kalk_pindah")
+    st.markdown(
+        """
+MyGPA membantu kamu menghitung **Indeks Prestasi (IP)** tiap semester,
+**Indeks Prestasi Kumulatif (IPK)**, serta **nilai akhir** satu mata kuliah
+dari komponen penilaian berbobot. Semua data tersimpan di komputer ini
+(database SQLite lokal).
+        """
+    )
 
-with st.sidebar:
-    st.markdown("### 🎓 My GPA")
-    st.caption("Tanpa login · data tersimpan di perangkat ini")
+    st.subheader("Cara memakai")
+    st.markdown(
+        """
+1. **Profil** — isi nama, program studi (boleh dikosongkan), dan target IPK.
+2. **IP Semester** — tambah semester, lalu masukkan mata kuliah: nama, SKS,
+   dan nilai huruf. Biarkan nilai `-` untuk mata kuliah yang belum keluar;
+   IP semester langsung terhitung.
+3. **IPK Kumulatif** — lihat IPK seluruh semester dan tabel rekap per semester.
+4. **Nilai Akhir** — masukkan komponen penilaian (bobot persen dan nilai
+   0–100) untuk melihat nilai akhir, status lulus, dan nilai minimum yang
+   dibutuhkan di komponen yang belum dinilai.
+5. **Pengaturan** — sesuaikan skala bobot nilai dan ambang nilai huruf.
+6. **Data** — unduh cadangan (JSON) atau impor kembali data dari file JSON.
+        """
+    )
+
+    st.subheader("Hal yang perlu diketahui")
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        with st.container(border=True):
+            st.markdown("**Nilai `-` diabaikan**")
+            st.caption("Mata kuliah yang belum bernilai tidak ikut menghitung "
+                       "IP maupun IPK.")
+    with c2:
+        with st.container(border=True):
+            st.markdown("**Percobaan terakhir**")
+            st.caption("Nama mata kuliah yang sama dihitung sekali memakai "
+                       "nilai yang paling akhir.")
+    with c3:
+        with st.container(border=True):
+            st.markdown("**Data milikmu**")
+            st.caption("Semua isian disimpan di database lokal aplikasi, bukan "
+                       "di server.")
+
+
+# ===========================================================================
+# HALAMAN: PROFIL
+# ===========================================================================
+def hal_profil() -> None:
+    st.title("👤 Profil")
+    st.caption("Isi profil singkat dan target IPK kamu.")
+    profil = db.ambil_profil()
+
+    with st.form("form_profil"):
+        nama = st.text_input("Nama", value=profil["nama"],
+                             placeholder="Nama lengkap atau panggilan")
+        prodi = st.text_input("Program studi (opsional)", value=profil["prodi"],
+                              placeholder="Contoh: Teknik Informatika")
+        target_ipk = st.number_input(
+            "Target IPK", min_value=0.0, max_value=4.0,
+            value=float(profil["target_ipk"] or 3.5), step=0.01, format="%.2f",
+            help="Target IPK yang ingin dicapai.")
+        simpan = st.form_submit_button("💾 Simpan profil", type="primary")
+
+    if simpan:
+        db.simpan_profil(nama, prodi, float(target_ipk))
+        flash("sukses", "Profil berhasil disimpan.")
+        st.rerun()
+
     st.divider()
-    pilihan = st.sidebar.radio(
-        "Navigasi", menu, key="kalk_halaman",
-        format_func=lambda x: {
-            "Beranda": "🏠 Beranda",
-            "Dashboard": "📈 Dashboard",
-            "IP Semester": "📝 IP Semester",
-            "IPK Kumulatif": "🎓 IPK Kumulatif",
-            "Nilai Akhir": "🧮 Nilai Akhir & Nilai Minimum",
-            "Simulator": "🧪 Simulator",
-            "Target Akademik": "🎯 Target Akademik",
-            "Perencana": "🗓️ Perencana",
-            "Analisis": "🔍 Analisis",
-            "Pengaturan": "⚙️ Pengaturan",
-        }.get(x, x),
+    st.subheader("Ringkasan")
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Nama", profil["nama"] or "-")
+    k2.metric("Program studi", profil["prodi"] or "-")
+    k3.metric("Target IPK", fmt(profil["target_ipk"]))
+
+
+# ===========================================================================
+# HALAMAN: IP SEMESTER
+# ===========================================================================
+def hal_ip_semester() -> None:
+    st.title("📝 IP Semester")
+    st.caption("Tambah semester dan mata kuliah. IP dihitung langsung setiap "
+               "ada perubahan.")
+    pengaturan = db.ambil_pengaturan()
+    skala = pengaturan["skala"]
+    semester_list = db.ambil_semester()
+
+    # --- Pilih / tambah / hapus semester ---------------------------------
+    nama_ke_id = {s["nama"]: s["id"] for s in semester_list}
+    pilihan = st.selectbox("Semester", list(nama_ke_id.keys()),
+                           key="semester_pilih")
+    semester_id = nama_ke_id[pilihan]
+
+    kolom_tambah, kolom_hapus = st.columns([3, 1])
+    with kolom_tambah:
+        with st.expander("＋ Tambah semester baru"):
+            with st.form("form_tambah_semester", clear_on_submit=True):
+                nama_baru = st.text_input("Nama semester",
+                                          placeholder="Contoh: Semester 2")
+                kirim = st.form_submit_button("Tambah")
+            if kirim:
+                nama_baru = nama_baru.strip()
+                if not nama_baru:
+                    st.warning("Nama semester belum diisi.")
+                elif nama_baru in nama_ke_id:
+                    st.error("Nama semester sudah dipakai.")
+                else:
+                    db.tambah_semester(nama_baru)
+                    flash("sukses", f"Semester {nama_baru} ditambahkan.")
+                    st.rerun()
+    with kolom_hapus:
+        st.write("")
+        if st.button("🗑️ Hapus semester ini", disabled=len(semester_list) <= 1,
+                     width="stretch",
+                     help="Semester beserta mata kuliahnya akan dihapus."):
+            db.hapus_semester(semester_id)
+            flash("peringatan", f"Semester {pilihan} dihapus.")
+            st.rerun()
+
+    # --- Tabel mata kuliah semester terpilih ------------------------------
+    st.subheader(pilihan)
+    mk_list = db.ambil_mata_kuliah(semester_id)
+
+    if mk_list:
+        df = pd.DataFrame([{"Mata Kuliah": m["nama"], "SKS": m["sks"],
+                            "Nilai": m["nilai"]} for m in mk_list])
+        df_edit = st.data_editor(
+            df, num_rows="dynamic", hide_index=True, width="stretch",
+            key=f"editor_mk_{semester_id}",
+            column_config={
+                "Mata Kuliah": st.column_config.TextColumn("Mata Kuliah"),
+                "SKS": st.column_config.NumberColumn("SKS", min_value=0,
+                                                     max_value=24, step=1),
+                "Nilai": st.column_config.SelectboxColumn(
+                    "Nilai", options=opsi_nilai(skala)),
+            },
+        )
+        # Simpan perubahan dari tabel ke database bila ada yang berubah.
+        _simpan_perubahan_editor(semester_id, df_edit)
+        mk_list = db.ambil_mata_kuliah(semester_id)
+    else:
+        st.info("Belum ada mata kuliah di semester ini.")
+
+    # Form tambah satu mata kuliah (lebih mudah untuk isian cepat).
+    with st.expander("＋ Tambah mata kuliah"):
+        with st.form("form_tambah_mk", clear_on_submit=True):
+            c1, c2, c3 = st.columns([3, 1, 1.2])
+            nama_mk = c1.text_input("Nama mata kuliah",
+                                    placeholder="Contoh: Algoritma")
+            sks_mk = c2.number_input("SKS", min_value=1, max_value=24,
+                                     value=3, step=1)
+            nilai_mk = c3.selectbox("Nilai", opsi_nilai(skala))
+            kirim_mk = st.form_submit_button("Tambahkan")
+        if kirim_mk:
+            if not nama_mk.strip():
+                st.warning("Nama mata kuliah belum diisi.")
+            else:
+                db.tambah_mata_kuliah(semester_id, nama_mk, sks_mk, nilai_mk)
+                flash("sukses", f"Mata kuliah {nama_mk.strip()} ditambahkan.")
+                st.rerun()
+
+    # Tombol hapus mata kuliah (pilih dari daftar).
+    if mk_list:
+        with st.expander("🗑️ Hapus mata kuliah"):
+            label_mk = {f"{m['nama'] or '(tanpa nama)'} — {m['sks']:g} SKS "
+                        f"({m['nilai']})": m["id"] for m in mk_list}
+            pilih_hapus = st.selectbox("Pilih mata kuliah",
+                                       list(label_mk.keys()),
+                                       key="hapus_mk_pilih")
+            if st.button("Hapus mata kuliah ini"):
+                db.hapus_mata_kuliah(label_mk[pilih_hapus])
+                flash("peringatan", "Mata kuliah dihapus.")
+                st.rerun()
+
+    # --- Hasil IP semester (dihitung langsung) ----------------------------
+    st.divider()
+    hasil = calc.ip_semester(mk_list, skala)
+    k1, k2, k3 = st.columns(3)
+    k1.metric("IP semester", fmt(hasil["ip"]))
+    k2.metric("SKS bernilai", f"{hasil['sks_bernilai']:g}")
+    k3.metric("Total mutu", fmt(hasil["total_mutu"]))
+    if hasil["ip"] is None:
+        st.caption(hasil["pesan"])
+
+
+def _simpan_perubahan_editor(semester_id: int, df_edit: pd.DataFrame) -> None:
+    """Membandingkan isi editor dengan database lalu menyimpan perubahannya."""
+    lama = db.ambil_mata_kuliah(semester_id)
+    baru = []
+    for _, r in df_edit.fillna("").iterrows():
+        nama = str(r.get("Mata Kuliah", "") or "").strip()
+        try:
+            sks = max(0.0, float(r.get("SKS", 0) or 0))
+        except (TypeError, ValueError):
+            sks = 0.0
+        nilai = str(r.get("Nilai", "") or calc.NILAI_KOSONG).strip().upper()
+        if nilai == "":
+            nilai = calc.NILAI_KOSONG
+        jika_kosong = (not nama and sks == 0)
+        if jika_kosong:
+            continue
+        baru.append((nama, sks, nilai))
+    data_lama = [(m["nama"], float(m["sks"]), m["nilai"]) for m in lama]
+    if baru == data_lama:
+        return
+    # Baris lama yang jumlahnya sama diperbarui; selain itu diganti total
+    # (tambah/hapus baris lewat editor).
+    if len(baru) == len(lama):
+        for m, (nama, sks, nilai) in zip(lama, baru):
+            if (nama, sks, nilai) != (m["nama"], float(m["sks"]), m["nilai"]):
+                db.perbarui_mata_kuliah(m["id"], nama=nama, sks=sks, nilai=nilai)
+    else:
+        for m in lama:
+            db.hapus_mata_kuliah(m["id"])
+        for nama, sks, nilai in baru:
+            db.tambah_mata_kuliah(semester_id, nama, sks, nilai)
+
+
+# ===========================================================================
+# HALAMAN: IPK KUMULATIF
+# ===========================================================================
+def hal_ipk_kumulatif() -> None:
+    st.title("🎓 IPK Kumulatif")
+    st.caption("IPK dihitung dari seluruh semester. Nama mata kuliah yang sama "
+               "hanya dihitung sekali memakai nilai percobaan terakhir.")
+    pengaturan = db.ambil_pengaturan()
+    skala = pengaturan["skala"]
+    data = db.ambil_semua_data()
+    profil = db.ambil_profil()
+
+    cum = calc.ipk_kumulatif(data, skala)
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("IPK", fmt(cum["ipk"]))
+    k2.metric("Total SKS", f"{cum['total_sks']:g}")
+    k3.metric("Jumlah mata kuliah", cum["jumlah_mk"])
+    k4.metric("Target IPK", fmt(profil["target_ipk"]))
+
+    if cum["ipk"] is None:
+        st.info(cum["pesan"])
+    elif profil["target_ipk"]:
+        selisih = float(profil["target_ipk"]) - cum["ipk"]
+        if selisih > 0.005:
+            st.info(f"IPK kamu masih kurang **{selisih:.2f}** poin dari target "
+                    f"{fmt(profil['target_ipk'])}.")
+        elif selisih < -0.005:
+            st.success(f"IPK kamu sudah melewati target {fmt(profil['target_ipk'])} "
+                       f"sebesar {abs(selisih):.2f} poin.")
+        else:
+            st.success("IPK kamu tepat di target.")
+
+    st.subheader("Rekap per semester")
+    rekap = calc.rekap_semester(data, skala)
+    if rekap:
+        df = pd.DataFrame([{
+            "Semester": r["nama"],
+            "SKS": f"{r['sks']:g}",
+            "IP Semester": fmt(r["ip"]),
+            "IPK Kumulatif": fmt(r["ipk"]),
+        } for r in rekap])
+        st.dataframe(df, hide_index=True, width="stretch")
+    else:
+        st.caption("Belum ada semester.")
+
+    st.subheader("IPK maksimum semester depan")
+    st.caption("Perkiraan IPK terbaik yang mungkin dicapai bila semester depan "
+               "menempuh sejumlah SKS dengan nilai terbaik.")
+    sks_depan = st.number_input("SKS semester depan", min_value=1, max_value=30,
+                                value=20, step=1, key="ipk_sks_depan")
+    bobot_maks = max(skala.values()) if skala else 4.0
+    maks = calc.ipk_maksimum(cum["total_sks"], cum["total_mutu"], sks_depan,
+                             bobot_maks)
+    st.metric("IPK maksimum", fmt(maks))
+
+
+# ===========================================================================
+# HALAMAN: NILAI AKHIR
+# ===========================================================================
+def hal_nilai_akhir() -> None:
+    st.title("🧮 Nilai Akhir")
+    st.caption("Hitung nilai akhir dari komponen penilaian berbobot, lalu "
+               "lihat status kelulusan dan nilai minimum yang dibutuhkan.")
+    pengaturan = db.ambil_pengaturan()
+    skala = pengaturan["skala"]
+    ambang = pengaturan["ambang"]
+    data_na = db.ambil_nilai_akhir()
+
+    c1, c2 = st.columns([3, 1])
+    nama_mk = c1.text_input("Nama mata kuliah (opsional)",
+                            value=data_na["nama_mk"], key="na_nama")
+    sks = c2.number_input("SKS", min_value=0, max_value=24,
+                          value=int(data_na["sks"] or 0), step=1, key="na_sks")
+    if (nama_mk != data_na["nama_mk"]
+            or int(sks) != int(data_na["sks"] or 0)):
+        db.simpan_nilai_akhir(nama_mk, sks, data_na["komponen"])
+        data_na = db.ambil_nilai_akhir()
+
+    st.subheader("Komponen penilaian")
+    st.caption("Isi bobot persen dan nilai 0–100. Kosongkan nilai bila "
+               "komponen belum keluar.")
+    df_komp = pd.DataFrame([
+        {"Komponen": k.get("nama", ""), "Bobot (%)": k.get("bobot", 0),
+         "Nilai (0-100)": (k.get("nilai") if k.get("nilai") is not None else None)}
+        for k in data_na["komponen"]
+    ], columns=["Komponen", "Bobot (%)", "Nilai (0-100)"])
+
+    df_edit = st.data_editor(
+        df_komp, num_rows="dynamic", hide_index=True, width="stretch",
+        key="editor_komponen",
+        column_config={
+            "Komponen": st.column_config.TextColumn("Komponen"),
+            "Bobot (%)": st.column_config.NumberColumn("Bobot (%)", min_value=0,
+                                                       max_value=100, step=1),
+            "Nilai (0-100)": st.column_config.NumberColumn(
+                "Nilai (0-100)", min_value=0, max_value=100, step=1),
+        },
+    )
+    komponen_baru = _komponen_dari_df(df_edit)
+    if komponen_baru != data_na["komponen"]:
+        db.simpan_nilai_akhir(nama_mk, sks, komponen_baru)
+        data_na = db.ambil_nilai_akhir()
+
+    hasil = calc.hitung_nilai_akhir(data_na["komponen"])
+    indeks = calc.konversi_huruf(hasil["nilai_akhir"], ambang) \
+        if hasil["bobot_ada"] > 0 or hasil["nilai_akhir"] > 0 else calc.NILAI_KOSONG
+    status = calc.status_kelulusan(hasil["nilai_akhir"], ambang,
+                                   hasil["lengkap"])
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Nilai akhir", fmt(hasil["nilai_akhir"]))
+    k2.metric("Indeks huruf", indeks)
+    k3.metric("Status", status)
+    k4.metric("Total bobot", f"{hasil['total_bobot']:g}%")
+
+    # Peringatan bobot.
+    if hasil["status_bobot"] == "pas":
+        st.success(hasil["pesan_bobot"])
+    elif hasil["status_bobot"] == "lebih":
+        st.error(hasil["pesan_bobot"])
+    elif hasil["status_bobot"] == "kurang":
+        st.warning(hasil["pesan_bobot"])
+    else:
+        st.info(hasil["pesan_bobot"])
+
+    if hasil["rincian"]:
+        st.subheader("Kontribusi tiap komponen")
+        df_rinci = pd.DataFrame([{
+            "Komponen": r["nama"],
+            "Bobot (%)": f"{r['bobot']:g}",
+            "Nilai": (fmt(r["nilai"], 0) if r["sudah_dinilai"] else "belum ada"),
+            "Kontribusi": fmt(r["kontribusi"]),
+            "% nilai akhir": (f"{r['persen']:.1f}%" if r["persen"] is not None else "-"),
+        } for r in hasil["rincian"]])
+        st.dataframe(df_rinci, hide_index=True, width="stretch")
+
+    st.subheader("Nilai minimum yang dibutuhkan")
+    st.caption("Perkiraan nilai rata-rata pada komponen yang belum dinilai agar "
+               "mencapai tiap huruf nilai.")
+    baris = calc.nilai_minimum_dibutuhkan(data_na["komponen"], ambang, skala)
+    df_min = pd.DataFrame([{
+        "Huruf": b["huruf"],
+        "Ambang": f"{b['ambang']:g}",
+        "Nilai minimum dibutuhkan": (
+            fmt(b["nilai_minimum"]) if b["status"] == "angka"
+            else ("0.00 (sudah tercapai)" if b["status"] == "tercapai"
+                  else ("tidak mungkin" if b["status"] == "tidak_mungkin"
+                        else "-"))),
+    } for b in baris])
+    st.dataframe(df_min, hide_index=True, width="stretch")
+
+
+def _komponen_dari_df(df: pd.DataFrame) -> list[dict]:
+    """Mengubah isi editor komponen menjadi daftar dict untuk disimpan."""
+    hasil = []
+    for _, r in df.fillna("").iterrows():
+        nama = str(r.get("Komponen", "") or "").strip()
+        try:
+            bobot = float(r.get("Bobot (%)", 0) or 0)
+        except (TypeError, ValueError):
+            bobot = 0.0
+        nilai_raw = r.get("Nilai (0-100)", "")
+        nilai = None
+        if str(nilai_raw).strip() != "":
+            try:
+                nilai = float(nilai_raw)
+            except (TypeError, ValueError):
+                nilai = None
+        if not nama and bobot == 0 and nilai is None:
+            continue
+        hasil.append({"nama": nama, "bobot": bobot, "nilai": nilai})
+    return hasil
+
+
+# ===========================================================================
+# HALAMAN: PENGATURAN
+# ===========================================================================
+def hal_pengaturan() -> None:
+    st.title("⚙️ Pengaturan")
+    st.caption("Atur skala bobot nilai dan ambang nilai huruf. Perubahan "
+               "langsung dipakai di semua halaman.")
+    pengaturan = db.ambil_pengaturan()
+    skala = dict(pengaturan["skala"])
+    ambang = dict(pengaturan["ambang"])
+
+    st.subheader("Skala bobot nilai")
+    st.caption("Bobot tiap huruf nilai yang dipakai untuk menghitung IP dan IPK.")
+    kolom = st.columns(len(skala) if skala else 1)
+    for i, huruf in enumerate(calc.huruf_terurut(skala)):
+        with kolom[i]:
+            skala[huruf] = st.number_input(
+                f"Bobot {huruf}", min_value=0.0, max_value=4.0,
+                value=float(skala[huruf]), step=0.1, format="%.1f",
+                key=f"skala_{huruf}")
+
+    st.subheader("Ambang nilai huruf (0–100)")
+    st.caption("Batas nilai akhir minimum agar mendapat tiap huruf nilai.")
+    kolom2 = st.columns(len(ambang) if ambang else 1)
+    for i, huruf in enumerate(calc.huruf_terurut(ambang)):
+        with kolom2[i]:
+            ambang[huruf] = st.number_input(
+                f"Min {huruf}", min_value=0, max_value=100,
+                value=int(ambang[huruf]), step=1, key=f"ambang_{huruf}")
+
+    if st.button("💾 Simpan pengaturan", type="primary"):
+        db.simpan_pengaturan(skala, ambang)
+        flash("sukses", "Pengaturan berhasil disimpan.")
+        st.rerun()
+
+    st.divider()
+    st.caption("Skala default: A=4.0, AB=3.5, B=3.0, BC=2.5, C=2.0, D=1.0, "
+               "E=0.0. Sesuaikan dengan aturan kampusmu.")
+
+
+# ===========================================================================
+# HALAMAN: DATA (UNDUH / IMPOR JSON)
+# ===========================================================================
+def hal_data() -> None:
+    st.title("💾 Data")
+    st.caption("Cadangkan seluruh data MyGPA ke file JSON, atau pulihkan dari "
+               "file cadangan.")
+    ekspor = db.ekspor_semua()
+
+    st.subheader("Unduh data (JSON)")
+    st.caption("File berisi profil, pengaturan, semua semester & mata kuliah, "
+               "serta data nilai akhir.")
+    st.download_button(
+        "⬇️ Unduh data JSON",
+        data=json.dumps(ekspor, ensure_ascii=False, indent=2).encode("utf-8"),
+        file_name="mygpa_data.json",
+        mime="application/json",
+        type="primary",
+    )
+    with st.expander("Lihat isi data saat ini"):
+        st.json(ekspor)
+
+    st.subheader("Impor data (JSON)")
+    st.caption("Impor akan MENGGANTI seluruh data yang ada dengan isi file.")
+    berkas = st.file_uploader("Pilih file JSON", type=["json"],
+                              key="impor_json")
+    if berkas is not None:
+        try:
+            isi = json.loads(berkas.read().decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            st.error(f"File tidak bisa dibaca sebagai JSON: {exc}")
+        else:
+            if st.button("⬆️ Impor dan ganti semua data"):
+                try:
+                    db.impor_semua(isi)
+                except ValueError as exc:
+                    st.error(f"Impor gagal: {exc}")
+                else:
+                    flash("sukses", "Data berhasil diimpor.")
+                    st.rerun()
+
+    st.divider()
+    st.subheader("Kosongkan data")
+    st.caption("Menghapus semua semester, mata kuliah, profil, pengaturan, dan "
+               "nilai akhir lalu kembali ke kondisi awal.")
+    if st.button("🗑️ Reset semua data"):
+        st.session_state["konfirmasi_reset"] = True
+        st.rerun()
+    if st.session_state.get("konfirmasi_reset"):
+        st.warning("Semua data akan dihapus dan dikembalikan ke kondisi awal. "
+                   "Lanjutkan?")
+        c1, c2 = st.columns(2)
+        if c1.button("Ya, reset", type="primary", key="reset_ya"):
+            db.reset_semua()
+            st.session_state["konfirmasi_reset"] = False
+            flash("sukses", "Data dikembalikan ke kondisi awal.")
+            st.rerun()
+        if c2.button("Batal", key="reset_batal"):
+            st.session_state["konfirmasi_reset"] = False
+            st.rerun()
+
+
+# ===========================================================================
+# HALAMAN: DASHBOARD (RINGKASAN STUDI)
+# ===========================================================================
+def _kartu_metrik(label: str, nilai: str, delta: str | None = None,
+                  delta_color: str = "normal") -> None:
+    """Menampilkan satu kartu metrik (dengan delta opsional)."""
+    if delta is None:
+        st.metric(label, nilai)
+    else:
+        st.metric(label, nilai, delta=delta, delta_color=delta_color)
+
+
+def hal_dashboard() -> None:
+    st.title("📈 Ringkasan Studi")
+    st.caption("Pantau IP, IPK, dan progres studi kamu dari satu tempat.")
+    pesan_flash()
+
+    pengaturan = db.ambil_pengaturan()
+    skala = pengaturan["skala"]
+    profil = db.ambil_profil()
+    data_semester = db.ambil_semua_data()
+    setelan = db.ambil_setelan_studi()
+
+    # ------------------------------------------------------------------
+    # 1) Pengaturan tampilan
+    # ------------------------------------------------------------------
+    st.subheader("Pengaturan tampilan")
+    with st.expander("Atur tampilan & data ringkasan", expanded=False):
+        c1, c2 = st.columns([1, 2])
+        with c1:
+            mode = st.radio("Mode tampilan", ["Ringkas", "Lengkap"],
+                            index=(0 if setelan["mode_tampilan"] == "Ringkas" else 1),
+                            horizontal=True, key="dash_mode")
+        with c2:
+            nama = st.text_input("Nama (opsional, hanya ditampilkan)",
+                                 value=profil["nama"], key="dash_nama",
+                                 placeholder="Nama kamu")
+        target_sks_input = st.number_input(
+            "Total SKS kelulusan (dipakai untuk Progres Studi)",
+            min_value=0, max_value=300,
+            value=(int(setelan["target_sks"]) if setelan["target_sks"] else None),
+            step=1, placeholder="contoh: 144", key="dash_target_sks",
+            help="Sesuaikan dengan aturan kampus. Kosongkan bila belum tahu.")
+        st.caption("Tampilkan bagian:")
+        k1, k2, k3, k4 = st.columns(4)
+        tampil_metrik = k1.checkbox("Metrik", value=setelan["tampil_metrik"],
+                                    key="dash_tampil_metrik")
+        tampil_catatan = k2.checkbox("Catatan Otomatis",
+                                     value=setelan["tampil_catatan"],
+                                     key="dash_tampil_catatan")
+        tampil_progres = k3.checkbox("Progres Studi",
+                                     value=setelan["tampil_progres"],
+                                     key="dash_tampil_progres")
+        tampil_tren = k4.checkbox("Grafik Tren", value=setelan["tampil_tren"],
+                                  key="dash_tampil_tren")
+
+        setelan_baru = {
+            "target_sks": (float(target_sks_input)
+                           if target_sks_input not in (None, 0) else None),
+            "mode_tampilan": mode,
+            "tampil_metrik": bool(tampil_metrik),
+            "tampil_catatan": bool(tampil_catatan),
+            "tampil_progres": bool(tampil_progres),
+            "tampil_tren": bool(tampil_tren),
+        }
+        if setelan_baru != {k: setelan[k] for k in setelan_baru}:
+            # Simpan setelan + nama ke SQLite (lewat db.py).
+            db.simpan_setelan_studi(**setelan_baru)
+            db.simpan_profil(nama, profil["prodi"], profil["target_ipk"])
+            st.rerun()
+
+    # Muat ulang supaya perubahan langsung dipakai.
+    profil = db.ambil_profil()
+    setelan = db.ambil_setelan_studi()
+    ringkas = setelan["mode_tampilan"] == "Ringkas"
+
+    if profil["nama"]:
+        st.markdown(f"**Halo, {profil['nama']}!**")
+    if profil["prodi"]:
+        st.caption(f"Program studi: {profil['prodi']}")
+
+    # ------------------------------------------------------------------
+    # Hitung semua metrik lewat calc.py
+    # ------------------------------------------------------------------
+    target_ipk = float(profil["target_ipk"] or 0)
+    m = calc.metrik_dashboard(data_semester, skala, target_ipk,
+                              calc.SKS_SEMESTER_DEPAN_DEFAULT,
+                              calc.BATAS_SKS_SEMESTER_DEFAULT)
+
+    # ------------------------------------------------------------------
+    # 2) Metrik utama — 2 baris × 4 kolom
+    # ------------------------------------------------------------------
+    if tampil_metrik or ringkas:
+        st.subheader("Metrik utama")
+
+        def angka(nilai):
+            return calc.format_angka(nilai, 2)
+
+        # Baris 1
+        b1 = st.columns(4)
+        with b1[0]:
+            _kartu_metrik("IP semester aktif", angka(m["ip_semester"]))
+        with b1[1]:
+            _kartu_metrik("IPK kumulatif", angka(m["ipk"]))
+        with b1[2]:
+            _kartu_metrik("Total SKS lulus", f"{m['sks_lulus']:g}")
+        with b1[3]:
+            _kartu_metrik("Target IPK", angka(target_ipk))
+
+        # Baris 2
+        b2 = st.columns(4)
+        with b2[0]:
+            _kartu_metrik("IP dibutuhkan semester depan",
+                          angka(m["ip_dibutuhkan"]))
+        with b2[1]:
+            _kartu_metrik("IPK maksimum semester depan",
+                          angka(m["ipk_maksimum"]))
+        with b2[2]:
+            sel = m["selisih_ipk"]
+            if sel is None:
+                _kartu_metrik("Selisih IPK terhadap target", "-")
+            elif sel >= 0:
+                _kartu_metrik("Selisih IPK terhadap target", f"{sel:+.2f}",
+                              delta="di atas target", delta_color="normal")
+            else:
+                _kartu_metrik("Selisih IPK terhadap target", f"{sel:+.2f}",
+                              delta="di bawah target", delta_color="inverse")
+        with b2[3]:
+            _kartu_metrik("Prediksi predikat", m["predikat"])
+
+        # Keterangan singkat bila ada pembagian nol / data belum cukup.
+        if m["ip_semester"] is None:
+            st.caption("IP semester aktif belum bisa dihitung (belum ada nilai).")
+        if m["ipk"] is None:
+            st.caption("IPK belum bisa dihitung (belum ada nilai).")
+        if m["ip_dibutuhkan"] is None:
+            st.caption(m["pesan_ip"])
+
+    if ringkas:
+        return  # Mode Ringkas: hanya metrik utama.
+
+    # ------------------------------------------------------------------
+    # 3) Catatan Otomatis
+    # ------------------------------------------------------------------
+    if tampil_catatan:
+        st.subheader("Catatan Otomatis")
+        for kalimat in calc.catatan_otomatis(
+                data_semester, skala, target_ipk,
+                calc.SKS_SEMESTER_DEPAN_DEFAULT,
+                calc.BATAS_SKS_SEMESTER_DEFAULT):
+            st.markdown(f"- {kalimat}")
+
+    # ------------------------------------------------------------------
+    # 4) Progres Studi
+    # ------------------------------------------------------------------
+    if tampil_progres:
+        st.subheader("Progres Studi")
+        progres = calc.progres_studi(m["sks_lulus"], setelan["target_sks"])
+        if progres["persen"] is None:
+            st.info(progres["pesan"])
+        else:
+            st.progress(min(1.0, max(0.0, progres["persen"] / 100.0)),
+                        text=(f"{m['sks_lulus']:g} / "
+                              f"{setelan['target_sks']:g} SKS lulus "
+                              f"({progres['persen']:.0f}%)"))
+            st.caption(f"Sisa {progres['sisa']:g} SKS menuju target kelulusan.")
+
+    # ------------------------------------------------------------------
+    # 5) Grafik Tren (Altair)
+    # ------------------------------------------------------------------
+    if tampil_tren:
+        st.subheader("Grafik Tren")
+        tren = calc.data_tren(data_semester, skala, target_ipk)
+        if not tren:
+            st.info("Belum ada data semester")
+        else:
+            df_tren = pd.DataFrame(tren)
+            urutan = list(df_tren["semester"])
+            sumbu_x = alt.X("semester:N", sort=urutan, title="Semester")
+            sumbu_y = alt.Y("nilai:Q", scale=alt.Scale(domain=[0, 4]),
+                            title="IP / IPK (0–4)")
+
+            # Data panjang: IP (batang), IPK kumulatif (garis), target (putus-putus)
+            baris = []
+            for _, r in df_tren.iterrows():
+                baris.append({"semester": r["semester"],
+                              "seri": "IP semester", "nilai": r["ip"]})
+                baris.append({"semester": r["semester"],
+                              "seri": "IPK kumulatif", "nilai": r["ipk"]})
+                baris.append({"semester": r["semester"],
+                              "seri": "Target IPK", "nilai": r["target"]})
+            df_grafik = pd.DataFrame(baris)
+
+            batang = (
+                alt.Chart(df_grafik[df_grafik["seri"] == "IP semester"])
+                .mark_bar(color="#1e88e5", opacity=0.85)
+                .encode(x=sumbu_x, y=sumbu_y,
+                        tooltip=["semester", "seri", "nilai"])
+            )
+            garis_ipk = (
+                alt.Chart(df_grafik[df_grafik["seri"] == "IPK kumulatif"])
+                .mark_line(color="#0d5c9e", point=True, strokeWidth=2.5)
+                .encode(x=sumbu_x, y=sumbu_y,
+                        tooltip=["semester", "seri", "nilai"])
+            )
+            garis_target = (
+                alt.Chart(df_grafik[df_grafik["seri"] == "Target IPK"])
+                .mark_line(color="#e67e22", strokeDash=[6, 4], strokeWidth=2)
+                .encode(x=sumbu_x, y=sumbu_y,
+                        tooltip=["semester", "seri", "nilai"])
+            )
+            grafik = alt.layer(batang, garis_ipk, garis_target).properties(
+                height=320)
+            st.altair_chart(grafik, use_container_width=True)
+            st.caption("Batang: IP per semester · Garis: IPK kumulatif · "
+                       "Garis putus-putus: target IPK.")
+
+    # ------------------------------------------------------------------
+    # 6) Tombol unduh ringkasan teks
+    # ------------------------------------------------------------------
+    teks_ringkasan = calc.buat_ringkasan_teks(
+        profil, data_semester, skala, setelan["target_sks"])
+    st.download_button(
+        "⬇️ Unduh ringkasan (teks)",
+        data=teks_ringkasan.encode("utf-8"),
+        file_name="ringkasan_studi.txt",
+        mime="text/plain",
+        type="primary",
     )
 
 
-def pilih_halaman(nama: str) -> None:
-    """Navigasi dari tombol aksi cepat di Beranda."""
-    st.session_state["_kalk_pindah"] = nama
-    st.rerun()
+# ===========================================================================
+# NAVIGASI UTAMA
+# ===========================================================================
+# Halaman "segera hadir" untuk menu yang belum dibuat.
+def _halaman_segera(judul: str) -> None:
+    st.title(judul)
+    st.info("Segera hadir")
 
 
-# Popup onboarding Langkah 1 (Fakultas & Prodi) — tampil sekali sampai
-# pengguna menyimpan atau melewatinya.
-if not state.get("profil", {}).get("onboarding_selesai"):
-    ui.popup_onboarding()
-    hasil_onb = st.session_state.pop("_profil_onboarding", None)
-    if st.session_state.pop("_profil_selesai", False) and hasil_onb is not None:
-        state.setdefault("profil", {})
-        state["profil"]["fakultas"] = hasil_onb.get("fakultas", "")
-        state["profil"]["prodi"] = hasil_onb.get("prodi", "")
-        state["profil"]["onboarding_selesai"] = True
-        simpan(state)
-        st.rerun()
+def hal_simulasi() -> None:
+    _halaman_segera("🧪 Simulasi What-if")
 
-if pilihan == "Beranda":
-    ui.halaman_beranda(state, simpan, pilih_halaman)
-elif pilihan == "Dashboard":
-    ui.halaman_dashboard(state)
-elif pilihan == "IP Semester":
-    ui.halaman_ip(state, simpan)
-elif pilihan == "IPK Kumulatif":
-    ui.halaman_ipk(state)
-elif pilihan == "Nilai Akhir":
-    ui.halaman_nilai_akhir(state, simpan)
-elif pilihan == "Simulator":
-    ui.halaman_simulator(state, simpan)
-elif pilihan == "Target Akademik":
-    ui.halaman_target(state, simpan)
-elif pilihan == "Perencana":
-    ui.halaman_perencana(state, simpan)
-elif pilihan == "Analisis":
-    ui.halaman_analisis(state)
-else:
-    ui.halaman_pengaturan(state, simpan, id_tamu)
+
+def hal_target() -> None:
+    _halaman_segera("🎯 Target Saya")
+
+
+def hal_rencana() -> None:
+    _halaman_segera("🗓️ Rencana Semester")
+
+
+def hal_statistik() -> None:
+    _halaman_segera("📊 Statistik Nilai")
+
+
+# Definisi halaman per grup. Kunci = label grup, nilai = list (judul, fungsi).
+GRUP_MENU = {
+    "Utama": [
+        ("🏠 Beranda", hal_beranda),
+        ("📈 Dashboard", hal_dashboard),
+        ("👤 Profil", hal_profil),
+    ],
+    "Hitung": [
+        ("📝 IP Semester", hal_ip_semester),
+        ("🎓 IPK Kumulatif", hal_ipk_kumulatif),
+        ("🧮 Nilai Akhir", hal_nilai_akhir),
+    ],
+    "Rencana": [
+        ("🧪 Simulasi What-if", hal_simulasi),
+        ("🎯 Target Saya", hal_target),
+        ("🗓️ Rencana Semester", hal_rencana),
+        ("📊 Statistik Nilai", hal_statistik),
+    ],
+    "Lainnya": [
+        ("⚙️ Pengaturan", hal_pengaturan),
+        ("💾 Data", hal_data),
+    ],
+}
+
+# Buat objek st.Page sekali untuk tiap halaman (dibutuhkan st.navigation).
+SLUG_HALAMAN = {
+    "🏠 Beranda": "beranda",
+    "📈 Dashboard": "dashboard",
+    "👤 Profil": "profil",
+    "📝 IP Semester": "ip-semester",
+    "🎓 IPK Kumulatif": "ipk-kumulatif",
+    "🧮 Nilai Akhir": "nilai-akhir",
+    "🧪 Simulasi What-if": "simulasi-what-if",
+    "🎯 Target Saya": "target-saya",
+    "🗓️ Rencana Semester": "rencana-semester",
+    "📊 Statistik Nilai": "statistik-nilai",
+    "⚙️ Pengaturan": "pengaturan",
+    "💾 Data": "data",
+}
+
+HALAMAN = {
+    judul: st.Page(fungsi, title=judul,
+                   url_path=SLUG_HALAMAN.get(judul, judul.lower()),
+                   default=(judul == "🏠 Beranda"))
+    for grup in GRUP_MENU.values()
+    for judul, fungsi in grup
+}
+
+# Kotak pencarian menu di bagian atas sidebar.
+cari_menu = st.sidebar.text_input(
+    "Cari menu", placeholder="Ketik nama menu…", key="cari_menu")
+
+# Tampilkan menu bergrup yang cocok dengan teks pencarian.
+ada_hasil = False
+for nama_grup, daftar in GRUP_MENU.items():
+    cocok = [(judul, HALAMAN[judul]) for judul, _ in daftar
+             if not cari_menu.strip()
+             or cari_menu.strip().lower() in judul.lower()]
+    if not cocok:
+        continue
+    ada_hasil = True
+    st.sidebar.markdown(f"**{nama_grup}**")
+    for judul, halaman in cocok:
+        if st.sidebar.button(judul, key=f"nav_{SLUG_HALAMAN.get(judul, judul)}",
+                             width="stretch"):
+            st.switch_page(halaman)
+if not ada_hasil:
+    st.sidebar.caption("Menu tidak ditemukan.")
+
+# st.navigation dengan sections (Streamlit 1.69 mendukung Mapping section →
+# daftar halaman). Posisi disembunyikan karena sidebar sudah memakai tombol
+# menu bergrup + pencarian di atas.
+halaman_aktif = st.navigation(
+    {nama: [HALAMAN[judul] for judul, _ in daftar]
+     for nama, daftar in GRUP_MENU.items()},
+    position="hidden",
+)
+
+st.title("🎓 MyGPA")
+st.caption("Kalkulator IP & IPK — data tersimpan otomatis di SQLite.")
+pesan_flash()
+
+halaman_aktif.run()
+

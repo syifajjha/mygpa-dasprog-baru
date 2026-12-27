@@ -1,0 +1,14 @@
+{
+  "keterangan": "Contoh kurikulum kosong. Aplikasi MyGPA TIDAK memakai file ini untuk mengisi mata kuliah otomatis; silakan isi manual di menu IP Semester atau lewat menu Data (impor JSON).",
+  "contoh": {
+    "semester": [
+      {
+        "nama": "Semester 1",
+        "mk": [
+          {"nama": "Contoh Mata Kuliah A", "sks": 3, "nilai": "A"},
+          {"nama": "Contoh Mata Kuliah B", "sks": 2, "nilai": "B"}
+        ]
+      }
+    ]
+  }
+}
