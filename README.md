@@ -24,3 +24,15 @@ streamlit run app.py
 ## Database
 
 Database dibuat otomatis: `data_ipk_baru.db` (tidak ikut di-commit).
+
+## Deploy Streamlit (link baru)
+
+Repo ini sengaja terpisah dari repo aplikasi lama. Cara menerbitkan link:
+
+1. Buka https://share.streamlit.io/new (login dengan GitHub `syifajjha`).
+2. Pilih repository **syifajjha/mygpa-dasprog-baru**, branch `main`,
+   Main file `app.py`.
+3. Klik **Deploy**. Subdomain yang disarankan:
+   `mygpa-dasprog-baru` → link menjadi
+   https://mygpa-dasprog-baru.streamlit.app/ (belum dipakai, jadi link lama
+   `mygpa-dasprog.streamlit.app` tetap aman).

@@ -19,7 +19,7 @@ from streamlit.testing.v1 import AppTest
 
 SUMBER = Path(__file__).with_name("app.py")
 KERJA = Path(tempfile.mkdtemp(prefix="ipk_apptest_"))
-DB = KERJA / "data_ipk.db"
+DB = KERJA / "data_ipk_baru.db"
 
 HASIL: list[tuple[str, bool, str]] = []
 
