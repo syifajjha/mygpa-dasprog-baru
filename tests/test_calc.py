@@ -720,3 +720,83 @@ def test_ipk_jika_diulang_skala_kustom():
     hasil = calc.ipk_jika_diulang(data, "x", "A", skala_kustom)
     assert hasil["ipk_sekarang"] == pytest.approx(3.0)
     assert hasil["ipk_diulang"] == pytest.approx(4.0)
+
+
+# ---------------------------------------------------------------------------
+# 11) RENCANA SEMESTER: STATUS BEBAN SKS & PROYEKSI IPK
+# ---------------------------------------------------------------------------
+def test_status_beban_sks_normal_dan_perbatasan():
+    """Status beban: Normal, Di atas normal, Melebihi batas."""
+    # Batas maks 24 → normal = 20 (24×20/24)
+    n = calc.status_beban_sks(18, 24)
+    assert n["status"] == "Normal" and n["warna"] == "hijau"
+    n2 = calc.status_beban_sks(20, 24)
+    assert n2["status"] == "Normal" and n2["warna"] == "hijau"
+    atas = calc.status_beban_sks(22, 24)
+    assert atas["status"] == "Di atas normal" and atas["warna"] == "oranye"
+    lebih = calc.status_beban_sks(26, 24)
+    assert lebih["status"] == "Melebihi batas" and lebih["warna"] == "merah"
+
+
+def test_status_beban_sks_batas_normal_eksplisit():
+    """Batas normal dan batas maksimum bisa diberikan terpisah."""
+    assert calc.status_beban_sks(15, batas=24, batas_normal=16)["status"] == "Normal"
+    assert calc.status_beban_sks(18, batas=24, batas_normal=16)["status"] == "Di atas normal"
+    assert calc.status_beban_sks(25, batas=24, batas_normal=16)["status"] == "Melebihi batas"
+    # total 0 → normal
+    assert calc.status_beban_sks(0, 24)["status"] == "Normal"
+
+
+def test_baris_rencana_valid():
+    """Baris rencana valid: nama ada, SKS > 0, target nilai bukan '-'."""
+    tabel = [
+        {"Nama mata kuliah": "Algoritma", "SKS": 3, "Target nilai": "A"},
+        {"Nama mata kuliah": "Matematika", "SKS": 2, "Target nilai": "-"},
+        {"Nama mata kuliah": "", "SKS": 3, "Target nilai": "A"},
+        {"Nama mata kuliah": "Fisika", "SKS": 0, "Target nilai": "B"},
+        {"Nama mata kuliah": "Kimia", "SKS": 2, "Target nilai": "b"},
+    ]
+    valid = calc.baris_rencana_valid(tabel, SKALA)
+    assert [b["nama"] for b in valid] == ["Algoritma", "Kimia"]
+    assert [b["nilai"] for b in valid] == ["A", "B"]
+
+
+def test_proyeksi_ipk_multisemester():
+    """Proyeksi IPK kumulatif di akhir tiap semester rencana."""
+    data = [{"nama": "Semester 1", "mk": [
+        {"nama": "A", "sks": 4, "nilai": "A"},
+        {"nama": "B", "sks": 4, "nilai": "B"},
+    ]}]
+    # IPK sekarang: (4*4 + 4*3) / 8 = 28/8 = 3.5, SKS 8
+    proyeksi = calc.proyeksi_ipk(
+        data,
+        [{"label": "Semester 2", "sks": 2, "ip": 4.0}],
+        SKALA,
+    )
+    # Sekarang + 2 SKS × 4 = (28 + 8) / 10 = 3.6
+    assert len(proyeksi) == 2
+    assert proyeksi[0]["label"] == "Sekarang"
+    assert proyeksi[0]["ipk"] == pytest.approx(3.5)
+    assert proyeksi[1]["label"] == "Semester 2"
+    assert proyeksi[1]["ipk"] == pytest.approx(3.6)
+
+
+def test_proyeksi_ipk_tanpa_data():
+    """Tanpa data tersimpan: baris 'Sekarang' IPK None, semester rencana tetap dihitung."""
+    proyeksi = calc.proyeksi_ipk(
+        [{"nama": "S1", "mk": []}],
+        [{"label": "Depan", "sks": 10, "ip": 3.0}],
+        SKALA,
+    )
+    assert proyeksi[0]["ipk"] is None
+    assert proyeksi[1]["ipk"] == pytest.approx(3.0)
+
+
+def test_tabel_proyeksi_ipk_format():
+    """Tabel proyeksi: 2 desimal & label 'Sekarang (data tersimpan)'."""
+    data = [{"nama": "S1", "mk": [{"nama": "A", "sks": 10, "nilai": "A"}]}]
+    rows = calc.tabel_proyeksi_ipk(data, [{"label": "Depan", "sks": 10, "ip": 3.0}], SKALA)
+    assert rows[0]["Semester"] == "Sekarang (data tersimpan)"
+    assert rows[0]["IPK kumulatif"] == "4.00"
+    assert rows[1]["Target IP"] == "3.00"
+    assert rows[1]["IPK kumulatif"] == "3.50"

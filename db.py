@@ -493,3 +493,112 @@ def simpan_setelan_studi(target_sks: float | None, mode_tampilan: str,
 def ambil_semua_nilai_urut(db_path=None) -> list[dict]:
     """Semua semester + mata kuliah dalam format siap pakai untuk calc."""
     return ambil_semua_data(db_path)
+
+
+# ---------------------------------------------------------------------------
+# TAMBAHAN: TABEL RENCANA SEMESTER (terpisah dari mata_kuliah/semester)
+# ---------------------------------------------------------------------------
+def siapkan_tabel_rencana(db_path=None) -> None:
+    """Membuat tabel rencana_semester bila belum ada (dipanggil dari app.py)."""
+    with koneksi(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS rencana_semester (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                nama_mk       TEXT    NOT NULL DEFAULT '',
+                sks           REAL    NOT NULL DEFAULT 0,
+                target_nilai  TEXT    NOT NULL DEFAULT '-'
+            )
+            """
+        )
+
+
+def ambil_rencana(db_path=None) -> list[dict]:
+    """Daftar mata kuliah rencana semester depan (urut id)."""
+    with koneksi(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, nama_mk, sks, target_nilai FROM rencana_semester "
+            "ORDER BY id"
+        ).fetchall()
+    return [{"id": r["id"], "nama": r["nama_mk"], "sks": float(r["sks"]),
+             "target_nilai": r["target_nilai"]} for r in rows]
+
+
+def ganti_rencana(daftar: list[dict], db_path=None) -> None:
+    """Mengganti seluruh isi tabel rencana_semester dengan daftar terbaru.
+
+    Tiap item: {"nama": ..., "sks": ..., "nilai"/"target_nilai": ...}.
+    Tidak menyentuh tabel mata_kuliah maupun semester.
+    """
+    with koneksi(db_path) as conn:
+        conn.execute("DELETE FROM rencana_semester")
+        for item in daftar or []:
+            nama = str(item.get("nama", item.get("nama_mk", "")) or "").strip()
+            try:
+                sks = float(item.get("sks", 0) or 0)
+            except (TypeError, ValueError):
+                sks = 0.0
+            nilai = str(item.get("target_nilai", item.get("nilai", "-")) or "-")
+            nilai = nilai.strip().upper() or "-"
+            conn.execute(
+                "INSERT INTO rencana_semester (nama_mk, sks, target_nilai) "
+                "VALUES (?, ?, ?)",
+                (nama, max(0.0, sks), nilai),
+            )
+
+
+def kosongkan_rencana(db_path=None) -> None:
+    """Menghapus seluruh baris rencana semester."""
+    with koneksi(db_path) as conn:
+        conn.execute("DELETE FROM rencana_semester")
+
+
+# ---------------------------------------------------------------------------
+# TAMBAHAN: BATAS BEBAN SKS (default diambil dari calc, bisa diubah)
+# ---------------------------------------------------------------------------
+def siapkan_tabel_batas_sks(db_path=None) -> None:
+    """Membuat tabel batas_sks (satu baris) dengan default 24 & 20 SKS."""
+    import calc  # import lokal agar tidak circular saat modul dimuat
+    with koneksi(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS batas_sks (
+                id            INTEGER PRIMARY KEY CHECK (id = 1),
+                batas_maks    REAL NOT NULL,
+                batas_normal  REAL NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO batas_sks (id, batas_maks, batas_normal) "
+            "VALUES (1, ?, ?)",
+            (float(calc.BATAS_SKS_SEMESTER_DEFAULT),
+             float(calc.BATAS_SKS_SEMESTER_DEFAULT) * (20.0 / 24.0)),
+        )
+
+
+def ambil_batas_beban(db_path=None) -> dict:
+    """Mengembalikan {'batas_maks': ..., 'batas_normal': ...} dari SQLite."""
+    import calc
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT batas_maks, batas_normal FROM batas_sks WHERE id = 1"
+        ).fetchone()
+    if not row:
+        maks = float(calc.BATAS_SKS_SEMESTER_DEFAULT)
+        return {"batas_maks": maks, "batas_normal": maks * (20.0 / 24.0)}
+    return {"batas_maks": float(row["batas_maks"]),
+            "batas_normal": float(row["batas_normal"])}
+
+
+def simpan_batas_beban(batas_maks: float, batas_normal: float,
+                       db_path=None) -> None:
+    """Menyimpan batas beban SKS (sesuaikan dengan aturan kampus)."""
+    with koneksi(db_path) as conn:
+        conn.execute(
+            "INSERT INTO batas_sks (id, batas_maks, batas_normal) "
+            "VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+            "batas_maks = excluded.batas_maks, "
+            "batas_normal = excluded.batas_normal",
+            (float(batas_maks or 0), float(batas_normal or 0)),
+        )

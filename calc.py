@@ -998,3 +998,134 @@ def ipk_jika_diulang(daftar_semester: list[dict], nama_mk: str,
         "semester_terakhir": label_semester,
         "nilai_lama": nilai_lama,
     }
+
+
+# ---------------------------------------------------------------------------
+# 11) RENCANA SEMESTER: STATUS BEBAN SKS & PROYEKSI IPK
+# ---------------------------------------------------------------------------
+# Nama kolom tabel rencana semester (dipakai app.py).
+KOLOM_RENCANA_NAMA = "Nama mata kuliah"
+KOLOM_RENCANA_SKS = "SKS"
+KOLOM_RENCANA_NILAI = "Target nilai"
+
+
+def status_beban_sks(total_sks: float, batas: float | None = None,
+                     batas_normal: float | None = None) -> dict:
+    """Status beban SKS rencana: 'Normal', 'Di atas normal', 'Melebihi batas'.
+
+    - Melebihi batas : total_sks > batas (batas maksimum, default 24).
+    - Di atas normal : total_sks > batas_normal (bila diberikan) atau
+                       setara batas_normal = batas × 20/24 (20 jika batas 24).
+    - Normal         : selain itu (termasuk total 0).
+    """
+    try:
+        total = float(total_sks or 0)
+    except (TypeError, ValueError):
+        total = 0.0
+    try:
+        maks = float(batas) if batas is not None else float(BATAS_SKS_SEMESTER_DEFAULT)
+    except (TypeError, ValueError):
+        maks = float(BATAS_SKS_SEMESTER_DEFAULT)
+    if maks <= 0:
+        maks = float(BATAS_SKS_SEMESTER_DEFAULT)
+    if batas_normal is None:
+        normal = maks * (20.0 / 24.0)
+    else:
+        try:
+            normal = float(batas_normal)
+        except (TypeError, ValueError):
+            normal = maks * (20.0 / 24.0)
+    if normal <= 0 or normal > maks:
+        normal = maks
+
+    if total > maks:
+        status, warna = "Melebihi batas", "merah"
+    elif total > normal:
+        status, warna = "Di atas normal", "oranye"
+    else:
+        status, warna = "Normal", "hijau"
+    return {
+        "total_sks": total,
+        "batas": maks,
+        "batas_normal": normal,
+        "status": status,
+        "warna": warna,
+    }
+
+
+def baris_rencana_valid(baris_tabel: list[dict], skala: dict | None = None) -> list[dict]:
+    """Baris rencana yang dihitung IP-nya (target nilai bukan '-' dan nama ada)."""
+    skala = skala or SKALA_DEFAULT
+    hasil = []
+    for baris in baris_tabel or []:
+        if not isinstance(baris, dict):
+            continue
+        # Terima nama kunci versi tabel editor maupun versi database.
+        nama = baris.get(KOLOM_RENCANA_NAMA, baris.get("nama", ""))
+        nama = str(nama or "").strip()
+        if not nama:
+            continue
+        sks = sks_valid(baris.get(KOLOM_RENCANA_SKS, baris.get("sks", 0)))
+        if sks <= 0:
+            continue
+        nilai = baris.get(KOLOM_RENCANA_NILAI,
+                          baris.get("target_nilai", baris.get("nilai", NILAI_KOSONG)))
+        nilai = str(nilai or NILAI_KOSONG).strip().upper()
+        if nilai == "" or nilai == NILAI_KOSONG:
+            continue  # target belum ditentukan → tidak dihitung IP rencana
+        if bobot_dari(nilai, skala) is None:
+            continue
+        hasil.append({"nama": nama, "sks": sks, "nilai": nilai})
+    return hasil
+
+
+def proyeksi_ipk(daftar_semester: list[dict], rencana_semester: list[dict],
+                 skala: dict | None = None) -> list[dict]:
+    """Proyeksi IPK kumulatif di akhir tiap semester rencana.
+
+    rencana_semester: daftar {"label", "sks", "ip"} (target IP 0.00–4.00).
+    Mulai dari IPK dan total SKS yang sudah ada di data tersimpan, lalu
+    menambah SKS dan mutu (SKS × target IP) tiap semester rencana.
+    """
+    skala = skala or SKALA_DEFAULT
+    cum = ipk_kumulatif(daftar_semester, skala)
+    sks = cum["total_sks"]
+    mutu = cum["total_mutu"]
+
+    hasil = [{
+        "label": "Sekarang",
+        "sks": sks,
+        "ip": cum["ipk"],
+        "ipk": cum["ipk"],
+    }]
+    for i, r in enumerate(rencana_semester or [], start=1):
+        if not isinstance(r, dict):
+            continue
+        label = str(r.get("label", "") or "").strip() or f"Semester {i}"
+        sks_baru = sks_valid(r.get("sks", r.get("SKS", 0)))
+        try:
+            ip = float(r.get("ip", r.get("target_ip", 0)) or 0)
+        except (TypeError, ValueError):
+            ip = 0.0
+        ip = max(0.0, min(4.0, ip))
+        sks += sks_baru
+        mutu += sks_baru * ip
+        ipk = (mutu / sks) if sks > 0 else None
+        hasil.append({"label": label, "sks": sks_baru, "ip": ip, "ipk": ipk})
+    return hasil
+
+
+def tabel_proyeksi_ipk(daftar_semester: list[dict],
+                       rencana_semester: list[dict],
+                       skala: dict | None = None) -> list[dict]:
+    """Tabel proyeksi siap tampil: Label, SKS, Target IP (2 desimal), IPK."""
+    proyeksi = proyeksi_ipk(daftar_semester, rencana_semester, skala)
+    baris = []
+    for i, p in enumerate(proyeksi):
+        baris.append({
+            "Semester": p["label"] if i > 0 else "Sekarang (data tersimpan)",
+            "SKS semester": "-" if i == 0 else f"{p['sks']:g}",
+            "Target IP": "-" if i == 0 or p["ip"] is None else f"{p['ip']:.2f}",
+            "IPK kumulatif": format_angka(p["ipk"], 2),
+        })
+    return baris

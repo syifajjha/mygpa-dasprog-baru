@@ -36,6 +36,10 @@ st.set_page_config(
 db.siapkan_database()
 # Tabel setelan studi/dashboard (target SKS kelulusan, preferensi tampilan).
 db.siapkan_tabel_studi()
+# Tabel rencana semester (terpisah dari tabel nilai yang sudah ada).
+db.siapkan_tabel_rencana()
+# Tabel batas beban SKS (default 24 & 20 SKS, via db.py).
+db.siapkan_tabel_batas_sks()
 
 # ---------------------------------------------------------------------------
 # BANNER HEADER
@@ -1215,8 +1219,155 @@ def hal_target() -> None:
     _halaman_segera("🎯 Target Saya")
 
 
+def _tabel_rencana_awal() -> pd.DataFrame:
+    """Tabel awal Rencana Semester: 3 baris kosong."""
+    return pd.DataFrame([
+        {calc.KOLOM_RENCANA_NAMA: "", calc.KOLOM_RENCANA_SKS: None,
+         calc.KOLOM_RENCANA_NILAI: calc.NILAI_KOSONG}
+        for _ in range(3)
+    ])
+
+
 def hal_rencana() -> None:
-    _halaman_segera("🗓️ Rencana Semester")
+    """Halaman Rencana Semester: rencana mata kuliah semester depan."""
+    st.title("🗓️ Rencana Semester")
+    st.caption("Rancang mata kuliah semester depan. Rencana ini tidak mengubah "
+               "data nilai yang sudah ada.")
+
+    # Skala & data tersimpan lewat db.py.
+    skala = db.ambil_pengaturan()["skala"]
+    data_semester = db.ambil_semua_data()
+    opsi = opsi_nilai(skala)  # '-', A, AB, B, BC, C, D, E
+
+    # Batas beban SKS diambil lewat db.py (default 24 & 20 SKS).
+    batas = db.ambil_batas_beban()
+    batas_maks = float(batas["batas_maks"])
+    batas_normal = float(batas["batas_normal"])
+
+    # ------------------------------------------------------------------
+    # Tabel rencana mata kuliah (disimpan di tabel rencana_semester)
+    # ------------------------------------------------------------------
+    rencana_db = db.ambil_rencana()
+    if rencana_db:
+        df_awal = pd.DataFrame([
+            {calc.KOLOM_RENCANA_NAMA: r["nama"],
+             calc.KOLOM_RENCANA_SKS: (int(r["sks"]) if r["sks"] % 1 == 0 else r["sks"]),
+             calc.KOLOM_RENCANA_NILAI: r["target_nilai"]}
+            for r in rencana_db
+        ])
+    else:
+        df_awal = _tabel_rencana_awal()
+
+    df_edit = st.data_editor(
+        df_awal,
+        num_rows="dynamic",
+        hide_index=True,
+        width="stretch",
+        key=f"rencana_data_editor_{st.session_state.get('rencana_reset', 0)}",
+        column_config={
+            calc.KOLOM_RENCANA_NAMA: st.column_config.TextColumn(
+                "Nama mata kuliah"),
+            calc.KOLOM_RENCANA_SKS: st.column_config.NumberColumn(
+                "SKS", min_value=1, max_value=6, step=1),
+            calc.KOLOM_RENCANA_NILAI: st.column_config.SelectboxColumn(
+                "Target nilai", options=opsi),
+        },
+    )
+    # Simpan perubahan tabel rencana ke SQLite (tabel rencana_semester saja).
+    baris_rencana = []
+    for _, r in df_edit.fillna("").iterrows():
+        nama = str(r.get(calc.KOLOM_RENCANA_NAMA, "") or "").strip()
+        try:
+            sks = float(r.get(calc.KOLOM_RENCANA_SKS, 0) or 0)
+        except (TypeError, ValueError):
+            sks = 0.0
+        nilai = str(r.get(calc.KOLOM_RENCANA_NILAI, "") or calc.NILAI_KOSONG).strip().upper()
+        if nilai == "":
+            nilai = calc.NILAI_KOSONG
+        if not nama and sks == 0:
+            continue
+        baris_rencana.append({"nama": nama, "sks": sks, "target_nilai": nilai})
+    data_db = [{"nama": r["nama"], "sks": float(r["sks"]),
+                "target_nilai": r["target_nilai"]} for r in rencana_db]
+    if baris_rencana != data_db:
+        db.ganti_rencana(baris_rencana)
+
+    # Tombol kosongkan rencana.
+    if st.button("🧹 Kosongkan rencana"):
+        db.kosongkan_rencana()
+        st.session_state["proyeksi_rows"] = []
+        st.session_state["rencana_reset"] = int(st.session_state.get("rencana_reset", 0)) + 1
+        st.rerun()
+
+    # ------------------------------------------------------------------
+    # Hasil: total SKS, IP rencana, status beban SKS
+    # ------------------------------------------------------------------
+    st.subheader("Hasil rencana")
+    baris_valid = calc.baris_rencana_valid(baris_rencana, skala)
+    total_sks = sum(b["sks"] for b in baris_rencana)
+    hasil_ip = calc.ip_semester(baris_valid, skala)
+    status = calc.status_beban_sks(total_sks, batas_maks, batas_normal)
+
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Total SKS rencana", f"{total_sks:g}")
+    if hasil_ip["ip"] is None:
+        k2.metric("IP rencana", "-")
+    else:
+        k2.metric("IP rencana", calc.format_angka(hasil_ip["ip"], 2))
+    k3.metric("Status beban SKS", status["status"])
+    if hasil_ip["ip"] is None:
+        st.caption("Isi minimal satu mata kuliah dengan target nilai.")
+    st.caption(f"Batas maksimum {status['batas']:g} SKS, batas normal "
+               f"{status['batas_normal']:g} SKS. Sesuaikan batas dengan aturan "
+               "kampus.")
+
+    # ------------------------------------------------------------------
+    # Proyeksi IPK multisemester
+    # ------------------------------------------------------------------
+    st.divider()
+    st.subheader("Proyeksi IPK")
+    st.caption("Tambah semester rencana (label, SKS, target IP 0.00–4.00). "
+               "Proyeksi dimulai dari IPK dan SKS yang sudah ada di data.")
+    if "proyeksi_rows" not in st.session_state:
+        st.session_state["proyeksi_rows"] = []
+    df_awal_proy = pd.DataFrame(
+        st.session_state["proyeksi_rows"] or [{"label": "", "sks": 20, "ip": 3.5}],
+        columns=["label", "sks", "ip"])
+    df_edit_proy = st.data_editor(
+        df_awal_proy,
+        num_rows="dynamic",
+        hide_index=True,
+        width="stretch",
+        key=f"proyeksi_editor_{st.session_state.get('rencana_reset', 0)}",
+        column_config={
+            "label": st.column_config.TextColumn("Label semester"),
+            "sks": st.column_config.NumberColumn("SKS", min_value=0,
+                                                 max_value=30, step=1),
+            "ip": st.column_config.NumberColumn("Target IP", min_value=0.0,
+                                                max_value=4.0, step=0.01,
+                                                format="%.2f"),
+        },
+    )
+    proyeksi_rows = []
+    for _, r in df_edit_proy.fillna("").iterrows():
+        label = str(r.get("label", "") or "").strip()
+        try:
+            sks_p = float(r.get("sks", 0) or 0)
+        except (TypeError, ValueError):
+            sks_p = 0.0
+        try:
+            ip_p = float(r.get("ip", 0) or 0)
+        except (TypeError, ValueError):
+            ip_p = 0.0
+        if label or sks_p or ip_p:
+            proyeksi_rows.append({"label": label, "sks": sks_p, "ip": ip_p})
+    if proyeksi_rows != st.session_state["proyeksi_rows"]:
+        st.session_state["proyeksi_rows"] = proyeksi_rows
+
+    tabel = calc.tabel_proyeksi_ipk(data_semester, proyeksi_rows, skala)
+    st.dataframe(pd.DataFrame(tabel), hide_index=True, width="stretch")
+    st.caption("Rencana hanya tersimpan di tabel rencana_semester; data nilai "
+               "dan semester tidak berubah.")
 
 
 def hal_statistik() -> None:
