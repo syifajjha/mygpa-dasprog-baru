@@ -1,0 +1,11 @@
+# Tema versi baru (mis. untuk PKM). Warna utama disamakan dengan CSS di app.py.
+[theme]
+base = "light"
+primaryColor = "#4F46E5"
+secondaryBackgroundColor = "#EEF2FF"
+backgroundColor = "#F8FAFF"
+textColor = "#1E1B4B"
+font = "sans serif"
+
+[server]
+headless = true
