@@ -22,6 +22,7 @@ import streamlit as st
 
 import calc
 import db
+import pdf_export
 
 # ---------------------------------------------------------------------------
 # KONFIGURASI HALAMAN & DATABASE
@@ -755,16 +756,40 @@ def hal_data() -> None:
                "file cadangan.")
     ekspor = db.ekspor_semua()
 
-    st.subheader("Unduh data (JSON)")
-    st.caption("File berisi profil, pengaturan, semua semester & mata kuliah, "
-               "serta data nilai akhir.")
-    st.download_button(
-        "⬇️ Unduh data JSON",
-        data=json.dumps(ekspor, ensure_ascii=False, indent=2).encode("utf-8"),
-        file_name="mygpa_data.json",
-        mime="application/json",
-        type="primary",
-    )
+    st.subheader("Unduh data (JSON) dan laporan PDF")
+    st.caption("File JSON berisi profil, pengaturan, semua semester & mata "
+               "kuliah, serta data nilai akhir. Laporan PDF merangkum semua "
+               "data akademik yang tersimpan.")
+    kolom_json, kolom_pdf = st.columns(2)
+    with kolom_json:
+        st.download_button(
+            "⬇️ Unduh data JSON",
+            data=json.dumps(ekspor, ensure_ascii=False,
+                            indent=2).encode("utf-8"),
+            file_name="mygpa_data.json",
+            mime="application/json",
+            type="primary",
+            width="stretch",
+        )
+    with kolom_pdf:
+        # Data akademik diambil lewat db.py lalu disusun menjadi PDF oleh
+        # pdf_export.build_laporan_pdf (tanpa query SQLite langsung di sini).
+        data_pdf = {
+            "profil": db.ambil_profil(),
+            "pengaturan": db.ambil_pengaturan(),
+            "semester": db.ambil_semua_data(),
+            "nilai_akhir": db.ambil_nilai_akhir(),
+        }
+        isi_pdf = pdf_export.build_laporan_pdf(
+            data_pdf["profil"], data_pdf["pengaturan"],
+            data_pdf["semester"], data_pdf["nilai_akhir"])
+        st.download_button(
+            "⬇️ Unduh laporan (PDF)",
+            data=isi_pdf,
+            file_name="mygpa_laporan.pdf",
+            mime="application/pdf",
+            width="stretch",
+        )
     with st.expander("Lihat isi data saat ini"):
         st.json(ekspor)
 

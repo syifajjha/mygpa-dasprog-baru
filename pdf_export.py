@@ -1,23 +1,28 @@
 """
 pdf_export.py — Pembuat laporan PDF MyGPA (memakai reportlab).
 
-Dipakai untuk mengunduh laporan nilai mahasiswa dalam bentuk PDF. Semua
-pembacaan data dilakukan oleh pemanggil (lewat db.py) dan dikumpulkan ke
-dalam dict ``data``; modul ini hanya bertugas menyusun dokumen.
+Fungsi utama:
+    build_laporan_pdf(profil, pengaturan, semester, nilai_akhir) -> bytes
 
-Logo MyGPA diambil dari ``assets/logo_mygpa.png`` (path dihitung relatif
-terhadap file ini, sehingga tetap benar saat dijalankan dari folder mana pun).
-Bila file logo tidak ada, PDF tetap dibuat tanpa logo dan tidak error.
+Fungsi ini murni: TIDAK memanggil Streamlit maupun SQLite. Semua data
+dikirim pemanggil (lewat db.py di app.py), dan semua hitungan IP/IPK/SKS
+lulus memakai fungsi di calc.py.
+
+Logo MyGPA: assets/logo_mygpa.png (path dihitung relatif terhadap file ini).
+Jika file logo tidak ada, PDF tetap dibuat tanpa logo dan tidak error.
 """
 
 from __future__ import annotations
 
 import io
 import os
+from datetime import datetime
+from xml.sax.saxutils import escape as _esc
 
+from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
-from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import (
     Image as RLImage,
     Paragraph,
@@ -26,23 +31,31 @@ from reportlab.platypus import (
     Table,
     TableStyle,
 )
-from reportlab.lib import colors
+
+import calc
 
 # ---------------------------------------------------------------------------
 # KONSTANTA
 # ---------------------------------------------------------------------------
-# Path logo dihitung relatif terhadap lokasi file pdf_export.py ini.
+# Path logo dihitung relatif terhadap lokasi file pdf_export.py ini
+# (bukan path kerja saat ini), supaya berjalan dari folder mana pun.
 LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                          "assets", "logo_mygpa.png")
 
-# Ukuran logo (cm)
-LOGO_KOP_LEBAR_CM = 2.5      # logo di kop halaman pertama
-LOGO_FOOTER_LEBAR_CM = 0.8   # logo kecil di footer tiap halaman
-
+LOGO_LEBAR_CM = 2.5          # lebar logo di halaman pertama
 TEKS_FOOTER = "Dibuat oleh MyGPA, bukan dokumen resmi UMS"
 JUDUL_LAPORAN = "Laporan Nilai MyGPA"
+MARGIN_CM = 2                # margin A4 2 cm
+
+# Warna aksen tabel (biru cerah)
+_WARNA_HEADER = colors.HexColor("#e3f2fd")
+_WARNA_GARIS = colors.HexColor("#bfe0ff")
+_WARNA_TEKS_ABU = colors.HexColor("#486581")
 
 
+# ---------------------------------------------------------------------------
+# LOGO & FOOTER
+# ---------------------------------------------------------------------------
 def _file_logo_ada() -> bool:
     """True bila file logo ada dan bisa dibaca."""
     try:
@@ -51,11 +64,11 @@ def _file_logo_ada() -> bool:
         return False
 
 
-def _buat_logo(lebar_cm: float):
-    """Membuat objek gambar reportlab dengan lebar tertentu (rasio asli).
+def _logo_obj(lebar_cm: float = LOGO_LEBAR_CM):
+    """Objek gambar reportlab dengan lebar tertentu, rasio asli dipertahankan.
 
-    Mengembalikan None bila file logo tidak ada / gagal dimuat, supaya PDF
-    tetap dibuat tanpa logo.
+    Mengembalikan None bila file logo tidak ada / gagal dibaca (PDF tetap
+    dibuat tanpa logo).
     """
     if not _file_logo_ada():
         return None
@@ -68,162 +81,332 @@ def _buat_logo(lebar_cm: float):
         lebar = lebar_cm * cm
         tinggi = lebar * (tinggi_px / lebar_px)
         return RLImage(LOGO_PATH, width=lebar, height=tinggi,
-                       preserveAspectRatio=True, mask="auto")
+                       mask="auto")
     except Exception:
-        # Logo rusak/tidak bisa dibaca → lewati logo, PDF tetap jadi.
         return None
 
 
-def _gambar_logo_canvas(canvas, lebar_cm: float, x: float, y: float):
-    """Menggambar logo di canvas pada posisi (x, y) kiri-bawah (dalam point).
-
-    Mengembalikan lebar logo yang digambar (0 bila logo tidak ada).
-    """
-    if not _file_logo_ada():
-        return 0.0
-    try:
-        from PIL import Image as PILImage
-        with PILImage.open(LOGO_PATH) as im:
-            lebar_px, tinggi_px = im.size
-        if lebar_px <= 0 or tinggi_px <= 0:
-            return 0.0
-        lebar = lebar_cm * cm
-        tinggi = lebar * (tinggi_px / lebar_px)
-        canvas.drawImage(LOGO_PATH, x, y, width=lebar, height=tinggi,
-                         mask="auto", preserveAspectRatio=True)
-        return lebar
-    except Exception:
-        return 0.0
-
-
 def _footer_halaman(canvas, doc) -> None:
-    """Footer setiap halaman: logo kecil + teks + nomor halaman."""
+    """Footer tiap halaman: teks + nomor halaman."""
     canvas.saveState()
     lebar_hal, _ = A4
-    margin_kiri = 2 * cm
-    margin_bawah = 1.5 * cm
+    margin = MARGIN_CM * cm
     y_footer = 1.0 * cm
-    lebar_logo = _gambar_logo_canvas(canvas, LOGO_FOOTER_LEBAR_CM,
-                                     margin_kiri, y_footer)
-    x_teks = margin_kiri + lebar_logo + (0.25 * cm if lebar_logo else 0)
     canvas.setFont("Helvetica", 7.5)
-    canvas.setFillColor(colors.HexColor("#486581"))
-    canvas.drawString(x_teks, y_footer + 0.12 * cm, TEKS_FOOTER)
-    # Nomor halaman di kanan
+    canvas.setFillColor(_WARNA_TEKS_ABU)
+    canvas.drawString(margin, y_footer, TEKS_FOOTER)
     nomor = f"Halaman {doc.page}"
     lebar_nomor = canvas.stringWidth(nomor, "Helvetica", 7.5)
-    canvas.drawString(lebar_hal - margin_kiri - lebar_nomor, y_footer + 0.12 * cm,
-                      nomor)
+    canvas.drawString(lebar_hal - margin - lebar_nomor, y_footer, nomor)
     canvas.restoreState()
 
 
-def _kop_halaman_pertama(data: dict, styles) -> list:
-    """Kop halaman pertama: logo (bila ada) di samping judul laporan."""
-    flow = []
-    logo = _buat_logo(LOGO_KOP_LEBAR_CM)
-    judul = Paragraph(f"<b>{JUDUL_LAPORAN}</b>", styles["Title"])
-    data_profil = data.get("profil", {}) or {}
-    baris_profil = []
-    if data_profil.get("nama"):
-        baris_profil.append(f"Nama: {data_profil['nama']}")
-    if data_profil.get("prodi"):
-        baris_profil.append(f"Program studi: {data_profil['prodi']}")
-    if data_profil.get("nim"):
-        baris_profil.append(f"NIM: {data_profil['nim']}")
+# ---------------------------------------------------------------------------
+# HELPER TABEL & TEKS
+# ---------------------------------------------------------------------------
+def _tabel(baris: list[list], lebar_kolom: list[float],
+           styles) -> Table:
+    """Membuat tabel rapi dengan header biru cerah (tanpa simbol khusus)."""
+    tabel = Table(baris, colWidths=lebar_kolom, repeatRows=1)
+    tabel.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), _WARNA_HEADER),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("GRID", (0, 0), (-1, -1), 0.4, _WARNA_GARIS),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1),
+         [colors.white, colors.HexColor("#f7fbff")]),
+    ]))
+    return tabel
 
-    teks_kop = [judul]
-    if baris_profil:
-        teks_kop.append(Paragraph(" · ".join(baris_profil), styles["Normal"]))
+
+def _judul_bagian(teks: str, styles) -> Paragraph:
+    """Judul bagian dengan escape karakter agar aman untuk Paragraph."""
+    return Paragraph(_esc(teks), styles["Heading2"])
+
+
+def _angka(nilai, desimal: int = 2) -> str:
+    """Format angka untuk laporan; None menjadi '-'."""
+    if nilai is None:
+        return "-"
+    try:
+        return f"{float(nilai):.{desimal}f}"
+    except (TypeError, ValueError):
+        return "-"
+
+
+def _sks(nilai) -> str:
+    """Format SKS tanpa desimal berlebih (mis. 3 atau 2.5)."""
+    try:
+        return f"{float(nilai):g}"
+    except (TypeError, ValueError):
+        return "-"
+
+
+def _ada_data_nilai(semester: list[dict]) -> bool:
+    """True bila minimal satu semester punya mata kuliah."""
+    for sem in semester or []:
+        if sem.get("mk"):
+            return True
+    return False
+
+
+def _teks_kosong(styles) -> Paragraph:
+    return Paragraph("Belum ada data nilai", styles["Normal"])
+
+
+# ---------------------------------------------------------------------------
+# BAGIAN-BAGIAN LAPORAN
+# ---------------------------------------------------------------------------
+def _kop(profil: dict, styles) -> list:
+    """Halaman pertama: logo (bila ada), judul, dan tanggal cetak."""
+    flow = []
+    logo = _logo_obj(LOGO_LEBAR_CM)
+    judul = Paragraph(f"<b>{JUDUL_LAPORAN}</b>", styles["Title"])
+    tanggal = Paragraph(
+        f"Tanggal cetak: {datetime.now().strftime('%d-%m-%Y %H:%M')}",
+        styles["Normal"])
+    teks = [judul, Spacer(1, 2), tanggal]
 
     if logo is not None:
-        tabel_kop = Table(
-            [[logo, teks_kop]],
-            colWidths=[LOGO_KOP_LEBAR_CM * cm + 0.4 * cm,
-                       A4[0] - 4 * cm - LOGO_KOP_LEBAR_CM * cm - 0.4 * cm],
-        )
-        tabel_kop.setStyle(TableStyle([
+        tersedia = A4[0] - 2 * MARGIN_CM * cm
+        kiri = LOGO_LEBAR_CM * cm + 0.4 * cm
+        tabel = Table([[logo, teks]], colWidths=[kiri, tersedia - kiri])
+        tabel.setStyle(TableStyle([
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("LEFTPADDING", (0, 0), (-1, -1), 0),
             ("RIGHTPADDING", (0, 0), (-1, -1), 0),
             ("TOPPADDING", (0, 0), (-1, -1), 0),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
         ]))
-        flow.append(tabel_kop)
+        flow.append(tabel)
     else:
-        # Tanpa logo: judul tetap tampil
-        flow.extend(teks_kop)
-    flow.append(Spacer(1, 0.5 * cm))
+        # Logo tidak ada → judul tetap tampil tanpa error
+        flow.extend(teks)
+    flow.append(Spacer(1, 0.45 * cm))
     return flow
 
 
-def _tabel_rekap(data: dict, styles) -> list:
-    """Tabel rekap per semester (bila data tersedia)."""
-    flow = []
-    semester_list = data.get("semester") or []
-    if not semester_list:
-        flow.append(Paragraph("Belum ada data semester.", styles["Normal"]))
+def _bagian_profil(profil: dict, styles) -> list:
+    """Bagian Profil: nama, prodi, target IPK."""
+    profil = profil or {}
+    flow = [_judul_bagian("Profil", styles)]
+    baris = [
+        ["Nama", str(profil.get("nama", "") or "-")],
+        ["Program studi", str(profil.get("prodi", "") or "-")],
+        ["Target IPK", _angka(profil.get("target_ipk"), 2)],
+    ]
+    flow.append(_tabel([["Komponen", "Keterangan"]] + baris,
+                       [5 * cm, 12 * cm], styles))
+    flow.append(Spacer(1, 0.35 * cm))
+    return flow
+
+
+def _bagian_ringkasan(semester: list[dict], pengaturan: dict,
+                      styles) -> list:
+    """Bagian Ringkasan: IPK, total SKS dinilai, SKS lulus, IP semester aktif."""
+    skala = (pengaturan or {}).get("skala") or calc.SKALA_DEFAULT
+    flow = [_judul_bagian("Ringkasan", styles)]
+
+    if not _ada_data_nilai(semester):
+        flow.append(_teks_kosong(styles))
+        flow.append(Spacer(1, 0.35 * cm))
         return flow
 
-    for sem in semester_list:
-        flow.append(Paragraph(
-            f"<b>{sem.get('nama', 'Semester')}</b>", styles["Heading3"]))
-        baris = [["Mata kuliah", "SKS", "Nilai"]]
-        for mk in sem.get("mk", []) or []:
-            baris.append([str(mk.get("nama", "") or "-"),
-                          f"{float(mk.get('sks', 0) or 0):g}",
-                          str(mk.get("nilai", "-") or "-")])
-        if len(baris) == 1:
-            flow.append(Paragraph("Belum ada mata kuliah.", styles["Normal"]))
-        else:
-            tabel = Table(baris, colWidths=[9 * cm, 2 * cm, 2.5 * cm])
-            tabel.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e3f2fd")),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#bfe0ff")),
-                ("FONTSIZE", (0, 0), (-1, -1), 9),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ]))
-            flow.append(tabel)
-        flow.append(Spacer(1, 0.35 * cm))
+    cum = calc.ipk_kumulatif(semester, skala)
+    sks_lulus = calc.total_sks_lulus(semester, skala)
+    aktif = calc.semester_aktif_dari(semester)
+    ip_aktif = calc.ip_semester(aktif.get("mk", []), skala)["ip"]
+
+    baris = [
+        ["IPK kumulatif", _angka(cum["ipk"], 2)],
+        ["Total SKS yang sudah dinilai", _sks(cum["total_sks"])],
+        ["SKS lulus", _sks(sks_lulus)],
+        ["IP semester aktif", _angka(ip_aktif, 2)],
+    ]
+    flow.append(_tabel([["Komponen", "Nilai"]] + baris,
+                       [9 * cm, 8 * cm], styles))
+    flow.append(Spacer(1, 0.35 * cm))
     return flow
 
 
-def buat_pdf(data: dict | None = None) -> bytes:
-    """Menyusun laporan PDF MyGPA dan mengembalikan isinya sebagai bytes.
+def _bagian_rekap(semester: list[dict], pengaturan: dict, styles) -> list:
+    """Bagian Rekap per semester: Semester, SKS, IP Semester, IPK Kumulatif."""
+    skala = (pengaturan or {}).get("skala") or calc.SKALA_DEFAULT
+    flow = [_judul_bagian("Rekap per semester", styles)]
 
-    Parameter ``data`` berisi kunci opsional: "profil", "semester",
-    "ringkasan". Tidak ada akses database di sini.
+    if not _ada_data_nilai(semester):
+        flow.append(_teks_kosong(styles))
+        flow.append(Spacer(1, 0.35 * cm))
+        return flow
+
+    rekap = calc.rekap_semester(semester, skala)
+    baris = [["Semester", "SKS", "IP Semester", "IPK Kumulatif"]]
+    for r in rekap:
+        baris.append([
+            _esc(str(r.get("nama", "-"))),
+            _sks(r.get("sks")),
+            _angka(r.get("ip"), 2),
+            _angka(r.get("ipk"), 2),
+        ])
+    flow.append(_tabel(baris, [7 * cm, 2 * cm, 4 * cm, 4 * cm], styles))
+    flow.append(Spacer(1, 0.35 * cm))
+    return flow
+
+
+def _bagian_rincian(semester: list[dict], styles) -> list:
+    """Bagian Rincian nilai per semester: Kode, Mata kuliah, SKS, Nilai."""
+    flow = [_judul_bagian("Rincian nilai", styles)]
+
+    if not _ada_data_nilai(semester):
+        flow.append(_teks_kosong(styles))
+        flow.append(Spacer(1, 0.35 * cm))
+        return flow
+
+    for i_sem, sem in enumerate(semester or [], start=1):
+        nama_sem = str(sem.get("nama", f"Semester {i_sem}") or f"Semester {i_sem}")
+        flow.append(Paragraph(f"<b>{_esc(nama_sem)}</b>", styles["Heading3"]))
+        mk_list = sem.get("mk", []) or []
+        if not mk_list:
+            flow.append(Paragraph("Belum ada mata kuliah.", styles["Normal"]))
+            continue
+        baris = [["Kode", "Mata kuliah", "SKS", "Nilai"]]
+        for i_mk, mk in enumerate(mk_list, start=1):
+            kode = mk.get("kode", mk.get("id", ""))
+            if kode is None or str(kode).strip() == "":
+                kode = str(i_mk)
+            nilai = str(mk.get("nilai", "-") or "-").strip().upper()
+            # Nilai "-" tetap ditampilkan tetapi tidak ikut dihitung di calc.
+            baris.append([
+                _esc(str(kode)),
+                _esc(str(mk.get("nama", "") or "-")),
+                _sks(mk.get("sks")),
+                _esc(nilai if nilai else "-"),
+            ])
+        flow.append(_tabel(baris, [2.5 * cm, 9.5 * cm, 2 * cm, 3 * cm], styles))
+        flow.append(Spacer(1, 0.25 * cm))
+    flow.append(Spacer(1, 0.15 * cm))
+    return flow
+
+
+def _bagian_nilai_akhir(nilai_akhir: dict | None, pengaturan: dict,
+                        styles) -> list:
+    """Bagian Nilai akhir mata kuliah (jika ada data di tabel nilai_akhir)."""
+    flow = [_judul_bagian("Nilai akhir mata kuliah", styles)]
+    nilai_akhir = nilai_akhir or {}
+    ambang = (pengaturan or {}).get("ambang") or calc.AMBANG_DEFAULT
+    komponen = nilai_akhir.get("komponen") or []
+    nama_mk = str(nilai_akhir.get("nama_mk", "") or "").strip()
+    ada_data = bool(nama_mk) or any(
+        k.get("nilai") not in (None, "") for k in komponen)
+
+    if not ada_data:
+        flow.append(Paragraph("Belum ada data", styles["Normal"]))
+        flow.append(Spacer(1, 0.35 * cm))
+        return flow
+
+    hasil = calc.hitung_nilai_akhir(komponen)
+    nilai_akhir_angka = hasil["nilai_akhir"]
+    indeks = calc.konversi_huruf(nilai_akhir_angka, ambang) \
+        if hasil["bobot_ada"] > 0 or nilai_akhir_angka > 0 else "-"
+    baris = [
+        ["Mata kuliah", "Nilai akhir", "Indeks huruf"],
+        [_esc(nama_mk or "(tanpa nama)"),
+         _angka(nilai_akhir_angka, 2),
+         _esc(str(indeks))],
+    ]
+    flow.append(_tabel(baris, [8.5 * cm, 4.5 * cm, 4 * cm], styles))
+    flow.append(Spacer(1, 0.35 * cm))
+    return flow
+
+
+def _bagian_dasar(pengaturan: dict, styles) -> list:
+    """Bagian Dasar perhitungan: skala bobot dan ambang nilai huruf."""
+    pengaturan = pengaturan or {}
+    skala = pengaturan.get("skala") or calc.SKALA_DEFAULT
+    ambang = pengaturan.get("ambang") or calc.AMBANG_DEFAULT
+    flow = [_judul_bagian("Dasar perhitungan", styles)]
+
+    urut = calc.huruf_terurut(skala)[::-1]  # A, AB, B, ..., E
+    baris_skala = [["Huruf", "Skala bobot"]]
+    for h in urut:
+        baris_skala.append([_esc(str(h)), _angka(skala[h], 1)])
+    flow.append(Paragraph("Skala bobot nilai", styles["Heading3"]))
+    flow.append(_tabel(baris_skala, [4 * cm, 4 * cm], styles))
+    flow.append(Spacer(1, 0.25 * cm))
+
+    urut_a = calc.huruf_terurut(ambang)[::-1]
+    baris_ambang = [["Huruf", "Ambang nilai minimal"]]
+    for h in urut_a:
+        baris_ambang.append([_esc(str(h)), _sks(ambang[h])])
+    flow.append(Paragraph("Ambang nilai huruf", styles["Heading3"]))
+    flow.append(_tabel(baris_ambang, [4 * cm, 5 * cm], styles))
+    flow.append(Spacer(1, 0.25 * cm))
+    flow.append(Paragraph(
+        "IP semester = jumlah(SKS x bobot) / jumlah SKS. "
+        "IPK kumulatif = jumlah(SKS x bobot) seluruh semester / total SKS; "
+        "mata kuliah dengan nama sama dihitung sekali memakai percobaan "
+        "terakhir. Nilai '-' tidak dihitung.", styles["Normal"]))
+    return flow
+
+
+# ---------------------------------------------------------------------------
+# FUNGSI UTAMA
+# ---------------------------------------------------------------------------
+def build_laporan_pdf(profil: dict | None, pengaturan: dict | None,
+                      semester: list[dict] | None,
+                      nilai_akhir: dict | None) -> bytes:
+    """Membuat laporan PDF MyGPA dan mengembalikan isinya sebagai bytes.
+
+    Parameter:
+        profil      : dict {"nama", "prodi", "target_ipk"}
+        pengaturan  : dict {"skala": {...}, "ambang": {...}}
+        semester    : list dict {"nama", "mk": [{"nama","sks","nilai",...}]}
+        nilai_akhir : dict {"nama_mk", "sks", "komponen": [...]}
+
+    Fungsi ini murni: tidak menyentuh Streamlit, SQLite, maupun disk (PDF
+    dibuat di memori lewat BytesIO).
     """
-    data = data or {}
+    profil = profil or {}
+    pengaturan = pengaturan or {}
+    semester = list(semester or [])
+    nilai_akhir = nilai_akhir or {}
+
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(name="JudulKecil", parent=styles["Normal"],
+                              fontSize=9, textColor=_WARNA_TEKS_ABU))
+
     buffer = io.BytesIO()
     dokumen = SimpleDocTemplate(
         buffer, pagesize=A4,
-        leftMargin=2 * cm, rightMargin=2 * cm,
-        topMargin=2 * cm, bottomMargin=2.2 * cm,
+        leftMargin=MARGIN_CM * cm, rightMargin=MARGIN_CM * cm,
+        topMargin=MARGIN_CM * cm, bottomMargin=2.2 * cm,
         title=JUDUL_LAPORAN, author="MyGPA",
     )
-    styles = getSampleStyleSheet()
 
     isi = []
-    isi.extend(_kop_halaman_pertama(data, styles))
-
-    ringkasan = data.get("ringkasan") or {}
-    if ringkasan:
-        baris = [["Ringkasan", "Nilai"]]
-        for k, v in ringkasan.items():
-            baris.append([str(k), str(v)])
-        tabel = Table(baris, colWidths=[9 * cm, 4.5 * cm])
-        tabel.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e3f2fd")),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#bfe0ff")),
-            ("FONTSIZE", (0, 0), (-1, -1), 9),
-        ]))
-        isi.append(tabel)
-        isi.append(Spacer(1, 0.5 * cm))
-
-    isi.extend(_tabel_rekap(data, styles))
+    isi.extend(_kop(profil, styles))
+    isi.extend(_bagian_profil(profil, styles))
+    isi.extend(_bagian_ringkasan(semester, pengaturan, styles))
+    isi.extend(_bagian_rekap(semester, pengaturan, styles))
+    isi.extend(_bagian_rincian(semester, styles))
+    isi.extend(_bagian_nilai_akhir(nilai_akhir, pengaturan, styles))
+    isi.extend(_bagian_dasar(pengaturan, styles))
 
     dokumen.build(isi, onFirstPage=_footer_halaman,
                   onLaterPages=_footer_halaman)
     return buffer.getvalue()
+
+
+# Alias lama agar pemanggil sebelumnya tetap jalan.
+def buat_pdf(data: dict | None = None) -> bytes:
+    """Alias kompatibilitas: data = {"profil","pengaturan","semester","nilai_akhir"}."""
+    data = data or {}
+    return build_laporan_pdf(
+        data.get("profil"), data.get("pengaturan"),
+        data.get("semester"), data.get("nilai_akhir"))
