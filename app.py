@@ -317,6 +317,57 @@ def terapkan_tema() -> None:
 terapkan_tema()
 
 # ---------------------------------------------------------------------------
+# 1a-2. WARNA TEKS SIDEBAR (latar gelap → teks terang)
+# ---------------------------------------------------------------------------
+# Judul & label menu memakai putih (#FFFFFF); teks deskripsi dan label
+# "Navigasi" memakai abu-abu terang (#D0D0E0). Hanya menarget area sidebar,
+# area utama halaman tidak diubah.
+CSS_SIDEBAR_TERANG = """<style>
+[data-testid="stSidebar"] h1,
+[data-testid="stSidebar"] h2,
+[data-testid="stSidebar"] h3,
+[data-testid="stSidebar"] h4,
+[data-testid="stSidebar"] .stMarkdown h3,
+[data-testid="stSidebar"] .stMarkdown p,
+[data-testid="stSidebar"] .stMarkdown strong {
+    color: #FFFFFF !important;
+}
+
+/* Label "Navigasi" (label widget radio di sidebar) */
+[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] [data-testid="stWidgetLabel"],
+[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {
+    color: #D0D0E0 !important;
+}
+
+/* Teks deskripsi di bawah judul */
+[data-testid="stSidebar"] .stCaption,
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"],
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {
+    color: #D0D0E0 !important;
+}
+
+/* Pilihan menu (radio): tidak dipilih maupun sedang dipilih */
+[data-testid="stSidebar"] [data-testid="stRadio"] p,
+[data-testid="stSidebar"] [data-testid="stRadio"] span,
+[data-testid="stSidebar"] [data-testid="stRadioOption"] p,
+[data-testid="stSidebar"] [data-testid="stRadioOption"] span {
+    color: #FFFFFF !important;
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"]:hover p,
+[data-testid="stSidebar"] [data-testid="stRadioOption"]:hover span {
+    color: #FFFFFF !important;
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"][aria-checked="true"] p,
+[data-testid="stSidebar"] [data-testid="stRadioOption"][aria-checked="true"] span {
+    color: #FFFFFF !important;
+    font-weight: 700;
+}
+</style>"""
+
+st.markdown(CSS_SIDEBAR_TERANG, unsafe_allow_html=True)
+
+# ---------------------------------------------------------------------------
 # 1b. HEADER BANNER
 # ---------------------------------------------------------------------------
 HEADER_IMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -513,10 +564,6 @@ with st.sidebar:
             "Pengaturan": "⚙️ Pengaturan",
         }.get(x, x),
     )
-    st.divider()
-    st.caption(f"Kode data: `{id_tamu}`")
-    st.caption("Salin alamat halaman (termasuk `?tamu=...`) bila ingin "
-               "membuka kembali data ini di lain waktu.")
 
 
 def pilih_halaman(nama: str) -> None:
