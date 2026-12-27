@@ -149,9 +149,8 @@ def profil_dari_state(state: dict) -> dict:
 # 1. BERANDA
 # ===========================================================================
 def halaman_beranda(state: dict, simpan, pilih_halaman) -> None:
-    st.title("🎓 My GPA")
-    st.caption("Kalkulator nilai, IP, IPK, dan target akademik untuk mahasiswa "
-               "Universitas Muhammadiyah Surakarta.")
+    # Judul "My GPA" dan subtitle sudah ditampilkan sekali di app.py (berlaku
+    # untuk semua halaman), jadi tidak perlu diulang di sini.
     st.markdown(
         "Hitung IP semester dan IPK otomatis, simulasikan perubahan nilai, "
         "rencanakan semester depan, dan pantau kesiapan kelulusanmu — "
