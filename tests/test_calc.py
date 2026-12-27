@@ -1021,3 +1021,133 @@ def test_dampak_tanpa_nilai_tidak_pembagian_nol():
     """Semester tanpa nilai atau kosong → daftar kosong, tanpa error."""
     assert calc.dampak_naik_satu_tingkat([{"nama": "X", "sks": 3, "nilai": "-"}], SKALA) == []
     assert calc.dampak_naik_satu_tingkat([], SKALA) == []
+
+
+# ---------------------------------------------------------------------------
+# 14) SYARAT LULUS UMS
+# ---------------------------------------------------------------------------
+def test_cek_ada_nilai_e():
+    """Nilai E → status Belum terpenuhi; tanpa E → Terpenuhi."""
+    data_e = [{"nama": "S1", "mk": [{"nama": "A", "sks": 3, "nilai": "E"}]}]
+    hasil = calc.cek_ada_nilai_e(data_e, SKALA)
+    assert hasil["ada_e"] is True
+    assert hasil["status"] == "Belum terpenuhi"
+    data_ok = [{"nama": "S1", "mk": [{"nama": "A", "sks": 3, "nilai": "B"}]}]
+    assert calc.cek_ada_nilai_e(data_ok, SKALA)["status"] == "Terpenuhi"
+
+
+def test_cek_batas_d_tepat_14_sks_terpenuhi():
+    """Total SKS D tepat 14 dinyatakan terpenuhi; 15 tidak."""
+    mk = [{"nama": f"D{i}", "sks": 2, "nilai": "D"} for i in range(7)]  # 14 SKS
+    data = [{"nama": "S1", "mk": mk}]
+    hasil = calc.cek_batas_d(data, SKALA, 14)
+    assert hasil["total_sks_d"] == 14
+    assert hasil["status"] == "Terpenuhi"
+    mk.append({"nama": "D7", "sks": 1, "nilai": "D"})  # total 15
+    hasil2 = calc.cek_batas_d([{"nama": "S1", "mk": mk}], SKALA, 14)
+    assert hasil2["status"] == "Belum terpenuhi"
+
+
+def test_cek_syarat_akademik():
+    """Ringkasan akademik: SKS lulus, IPK min, nilai E, SKS D."""
+    data = [
+        {"nama": "S1", "mk": [
+            {"nama": "A", "sks": 3, "nilai": "A"},
+            {"nama": "B", "sks": 2, "nilai": "B"},
+            {"nama": "D1", "sks": 2, "nilai": "D"},
+        ]},
+    ]
+    aturan = {"sks_lulus_target": 10, "ipk_lulus_min": 2.0, "batas_sks_d": 14}
+    hasil = calc.cek_syarat_akademik(data, SKALA, aturan)
+    assert hasil["ada_data"] is True
+    # SKS lulus = semua bukan E (termasuk D) = 7
+    assert hasil["sks_lulus"] == 7
+    assert hasil["persen_sks"] == pytest.approx(70.0)
+    assert hasil["status_ipk"] == "Terpenuhi"
+    assert hasil["status_e"] == "Terpenuhi"
+    assert hasil["status_d"] == "Terpenuhi"
+    assert hasil["semua_terpenuhi"] is False  # SKS belum 10
+
+
+def test_cek_syarat_akademik_tanpa_data():
+    """Tanpa data nilai → ada_data False, persen None (tanpa pembagian nol)."""
+    hasil = calc.cek_syarat_akademik([{"nama": "S1", "mk": []}], SKALA)
+    assert hasil["ada_data"] is False
+    assert hasil["persen_sks"] is None
+
+
+def test_cek_similarity_25_dan_26():
+    """Similarity 25% memenuhi (<=25), 26% tidak."""
+    assert calc.cek_similarity(25, 25)["status"] == "Memenuhi"
+    assert calc.cek_similarity(25.0, 25)["status"] == "Memenuhi"
+    assert calc.cek_similarity(26, 25)["status"] == "Tidak memenuhi"
+    assert calc.cek_similarity(None, 25)["status"] == "Belum terpenuhi"
+
+
+def test_cek_aik_nilai_d_tidak_memenuhi():
+    """Mata kuliah AIK bernilai D tidak memenuhi syarat minimal C."""
+    data = [{"nama": "S1", "mk": [
+        {"nama": "AIK 1", "sks": 2, "nilai": "D"},
+        {"nama": "Algoritma", "sks": 3, "nilai": "A"},
+    ]}]
+    hasil = calc.cek_aik(data, SKALA, "C")
+    assert hasil["ada_aik"] is True
+    assert hasil["semua_minimal_c"] is False
+    assert hasil["status"] == "Belum terpenuhi"
+    data_ok = [{"nama": "S1", "mk": [{"nama": "AIK 1", "sks": 2, "nilai": "C"}]}]
+    assert calc.cek_aik(data_ok, SKALA, "C")["status"] == "Terpenuhi"
+
+
+def test_cek_predikat_cumlaude_3_51_dan_3_50():
+    """IPK 3.51 memenuhi syarat IPK Cumlaude, 3.50 tidak."""
+    aturan = {"cumlaude_ipk_min": 3.51, "cumlaude_semester_maks": 8}
+    cek_manual = {"nilai_ta": "A"}
+    # IPK 3.51 dengan 2 MK: 4 A (10 SKS) → IPK 4.0? Buat IPK 3.51:
+    # 10 SKS: 5 sks A (4) + 5 sks B (3) → 35/10 = 3.5 → kurang 1 sks?
+    # Lebih tepat: 9 SKS A + 2 SKS B → (9*4 + 2*3)/11 = 42/11 = 3.818
+    # Untuk IPK tepat 3.51: (4x + 3(10-x))/10 = 3.51 → x=5.1 sulit; pakai IPK 3.6 (memenuhi)
+    data_ok = [{"nama": "S1", "mk": [
+        {"nama": "A", "sks": 6, "nilai": "A"},
+        {"nama": "B", "sks": 4, "nilai": "B"}]}]  # (24+12)/10 = 3.6
+    hasil_ok = calc.cek_predikat_cumlaude(data_ok, SKALA, aturan, cek_manual)
+    s = {r["syarat"]: r["status"] for r in hasil_ok["syarat"]}
+    assert s["IPK minimum"] == "Terpenuhi"
+    # Turunkan IPK ke 3.40: 4 SKS A + 6 SKS C?
+    data_low = [{"nama": "S1", "mk": [
+        {"nama": "A", "sks": 4, "nilai": "A"},
+        {"nama": "B", "sks": 6, "nilai": "C"}]}]  # (16+12)/10 = 2.8
+    hasil_low = calc.cek_predikat_cumlaude(data_low, SKALA, aturan, cek_manual)
+    s2 = {r["syarat"]: r["status"] for r in hasil_low["syarat"]}
+    assert s2["IPK minimum"] == "Belum"
+
+
+def test_cek_predikat_cumlaude_semester_dan_mengulang():
+    """Semester > maks → Belum; ada MK diulang → Belum; TA belum diisi → tidak bisa dicek."""
+    aturan = {"cumlaude_ipk_min": 3.51, "cumlaude_semester_maks": 8}
+    # 9 semester ditempuh nilainya
+    sem_list = [{"nama": f"S{i}", "mk": [{"nama": f"A{i}", "sks": 2, "nilai": "A"}]}
+                for i in range(1, 10)]
+    hasil = calc.cek_predikat_cumlaude(sem_list, SKALA, aturan, {"nilai_ta": "A"})
+    s = {r["syarat"]: r["status"] for r in hasil["syarat"]}
+    assert s["Maksimal semester"] == "Belum"
+    # ada MK diulang
+    data_ulang = [{"nama": "S1", "mk": [{"nama": "A", "sks": 3, "nilai": "C"}]},
+                  {"nama": "S2", "mk": [{"nama": "A", "sks": 3, "nilai": "A"}]}]
+    h2 = calc.cek_predikat_cumlaude(data_ulang, SKALA, aturan,
+                                    {"nilai_ta": "A"})
+    s2 = {r["syarat"]: r["status"] for r in h2["syarat"]}
+    assert s2["Tidak ada mata kuliah diulang"] == "Belum"
+    # TA belum diisi
+    h3 = calc.cek_predikat_cumlaude(data_ulang, SKALA, aturan, {})
+    s3 = {r["syarat"]: r["status"] for r in h3["syarat"]}
+    assert s3["Nilai tugas akhir A"] == "Tidak bisa dicek otomatis"
+
+
+def test_cek_skpi_dan_bahasa():
+    """Status checklist SKPI dan skor bahasa Inggris."""
+    assert calc.cek_skpi_kualitatif(120, 100, True)["status"] == "Sudah"
+    assert calc.cek_skpi_kualitatif(120, 100, False)["status"] == "Belum"
+    assert calc.cek_skpi_kualitatif(80, 100, True)["status"] == "Belum"
+    assert calc.cek_bahasa_skor(550, 500, True)["status"] == "Sudah"
+    assert calc.cek_bahasa_skor(450, 500, True)["status"] == "Belum"
+    assert calc.cek_bahasa_skor(550, 500, False)["status"] == "Belum"

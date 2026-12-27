@@ -694,3 +694,200 @@ def simpan_syarat_predikat(syarat: list[dict], db_path=None) -> None:
             "UPDATE pengaturan SET syarat_predikat_json = ? WHERE id = 1",
             (json.dumps(syarat or []),),
         )
+
+
+# ---------------------------------------------------------------------------
+# TAMBAHAN: SYARAT LULUS UMS (kolom baru di tabel pengaturan yang sudah ada)
+# ---------------------------------------------------------------------------
+# Nilai default ambang syarat kelulusan. Sesuaikan dengan aturan resmi UMS.
+SYARAT_LULUS_DEFAULT = {
+    "sks_lulus_target": 144.0,
+    "ipk_lulus_min": 2.00,
+    "batas_sks_d": 14.0,
+    "similarity_maks": 25.0,
+    "cumlaude_ipk_min": 3.51,
+    "cumlaude_semester_maks": 8,
+    "skor_bahasa_min": 500.0,
+    "skpi_poin_min": 100.0,
+}
+
+
+def siapkan_kolom_syarat_lulus(db_path=None) -> None:
+    """Menambah kolom ambang syarat kelulusan ke tabel pengaturan yang sudah
+    ada (bukan tabel baru) dan mengisi default bila masih kosong."""
+    with koneksi(db_path) as conn:
+        kolom = {r[1] for r in conn.execute("PRAGMA table_info(pengaturan)")}
+        for nama, tipe in (
+            ("sks_lulus_target", "REAL"),
+            ("ipk_lulus_min", "REAL"),
+            ("batas_sks_d", "REAL"),
+            ("similarity_maks", "REAL"),
+            ("cumlaude_ipk_min", "REAL"),
+            ("cumlaude_semester_maks", "INTEGER"),
+            ("skor_bahasa_min", "REAL"),
+            ("skpi_poin_min", "REAL"),
+        ):
+            if nama not in kolom:
+                conn.execute(f"ALTER TABLE pengaturan ADD COLUMN {nama} {tipe}")
+        conn.execute(
+            "UPDATE pengaturan SET "
+            "sks_lulus_target = COALESCE(sks_lulus_target, ?), "
+            "ipk_lulus_min = COALESCE(ipk_lulus_min, ?), "
+            "batas_sks_d = COALESCE(batas_sks_d, ?), "
+            "similarity_maks = COALESCE(similarity_maks, ?), "
+            "cumlaude_ipk_min = COALESCE(cumlaude_ipk_min, ?), "
+            "cumlaude_semester_maks = COALESCE(cumlaude_semester_maks, ?), "
+            "skor_bahasa_min = COALESCE(skor_bahasa_min, ?), "
+            "skpi_poin_min = COALESCE(skpi_poin_min, ?) "
+            "WHERE id = 1",
+            (SYARAT_LULUS_DEFAULT["sks_lulus_target"],
+             SYARAT_LULUS_DEFAULT["ipk_lulus_min"],
+             SYARAT_LULUS_DEFAULT["batas_sks_d"],
+             SYARAT_LULUS_DEFAULT["similarity_maks"],
+             SYARAT_LULUS_DEFAULT["cumlaude_ipk_min"],
+             SYARAT_LULUS_DEFAULT["cumlaude_semester_maks"],
+             SYARAT_LULUS_DEFAULT["skor_bahasa_min"],
+             SYARAT_LULUS_DEFAULT["skpi_poin_min"]),
+        )
+
+
+def ambil_syarat_lulus(db_path=None) -> dict:
+    """Mengembalikan ambang syarat kelulusan dari tabel pengaturan."""
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT sks_lulus_target, ipk_lulus_min, batas_sks_d, "
+            "similarity_maks, cumlaude_ipk_min, cumlaude_semester_maks, "
+            "skor_bahasa_min, skpi_poin_min FROM pengaturan WHERE id = 1"
+        ).fetchone()
+    hasil = dict(SYARAT_LULUS_DEFAULT)
+    if row:
+        for k, col in (
+            ("sks_lulus_target", "sks_lulus_target"),
+            ("ipk_lulus_min", "ipk_lulus_min"),
+            ("batas_sks_d", "batas_sks_d"),
+            ("similarity_maks", "similarity_maks"),
+            ("cumlaude_ipk_min", "cumlaude_ipk_min"),
+            ("cumlaude_semester_maks", "cumlaude_semester_maks"),
+            ("skor_bahasa_min", "skor_bahasa_min"),
+            ("skpi_poin_min", "skpi_poin_min"),
+        ):
+            if row[col] is not None:
+                hasil[k] = float(row[col]) if k != "cumlaude_semester_maks" else int(row[col])
+    return hasil
+
+
+def simpan_syarat_lulus(perubahan: dict, db_path=None) -> None:
+    """Menyimpan sebagian ambang syarat kelulusan (hanya kunci yang dikirim)."""
+    kolom_valid = set(SYARAT_LULUS_DEFAULT)
+    bagian = []
+    nilai = []
+    for k, v in (perubahan or {}).items():
+        if k not in kolom_valid:
+            continue
+        bagian.append(f"{k} = ?")
+        if k == "cumlaude_semester_maks":
+            nilai.append(int(v or 0))
+        else:
+            nilai.append(float(v or 0))
+    if not bagian:
+        return
+    with koneksi(db_path) as conn:
+        conn.execute(
+            f"UPDATE pengaturan SET {', '.join(bagian)} WHERE id = 1", nilai
+        )
+
+
+# ---------------------------------------------------------------------------
+# TAMBAHAN: CHECKLIST KUALITATIF (tabel baru) & TUGAS AKHIR (satu baris)
+# ---------------------------------------------------------------------------
+def siapkan_tabel_checklist(db_path=None) -> None:
+    """Membuat tabel checklist_kualitatif (kode syarat, status, keterangan)."""
+    with koneksi(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS checklist_kualitatif (
+                kode       TEXT PRIMARY KEY,
+                status     TEXT NOT NULL DEFAULT 'Belum',
+                keterangan TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+
+
+def ambil_checklist(db_path=None) -> list[dict]:
+    """Semua baris checklist_kualitatif (urut kode)."""
+    with koneksi(db_path) as conn:
+        rows = conn.execute(
+            "SELECT kode, status, keterangan FROM checklist_kualitatif ORDER BY kode"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def simpan_checklist(kode: str, status: str, keterangan: str = "",
+                     db_path=None) -> None:
+    """Menyimpan satu item checklist (kode unik)."""
+    with koneksi(db_path) as conn:
+        conn.execute(
+            "INSERT INTO checklist_kualitatif (kode, status, keterangan) "
+            "VALUES (?, ?, ?) ON CONFLICT(kode) DO UPDATE SET "
+            "status = excluded.status, keterangan = excluded.keterangan",
+            (str(kode), str(status or "Belum"), str(keterangan or "")),
+        )
+
+
+def siapkan_tabel_tugas_akhir(db_path=None) -> None:
+    """Membuat tabel tugas_akhir (satu baris, id=1)."""
+    with koneksi(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tugas_akhir (
+                id               INTEGER PRIMARY KEY CHECK (id = 1),
+                jalur            TEXT NOT NULL DEFAULT 'Skripsi',
+                jenis_luaran     TEXT NOT NULL DEFAULT '',
+                similarity       REAL,
+                nilai_ta         TEXT NOT NULL DEFAULT '',
+                status_validasi  TEXT NOT NULL DEFAULT 'Belum'
+            )
+            """
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO tugas_akhir (id) VALUES (1)"
+        )
+
+
+def ambil_tugas_akhir(db_path=None) -> dict:
+    """Mengembalikan data tugas akhir (jalur, luaran, similarity, nilai, validasi)."""
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT jalur, jenis_luaran, similarity, nilai_ta, status_validasi "
+            "FROM tugas_akhir WHERE id = 1"
+        ).fetchone()
+    if not row:
+        return {"jalur": "Skripsi", "jenis_luaran": "", "similarity": None,
+                "nilai_ta": "", "status_validasi": "Belum"}
+    return {
+        "jalur": row["jalur"] or "Skripsi",
+        "jenis_luaran": row["jenis_luaran"] or "",
+        "similarity": (float(row["similarity"]) if row["similarity"] is not None else None),
+        "nilai_ta": row["nilai_ta"] or "",
+        "status_validasi": row["status_validasi"] or "Belum",
+    }
+
+
+def simpan_tugas_akhir(jalur: str, jenis_luaran: str, similarity: float | None,
+                       nilai_ta: str, status_validasi: str,
+                       db_path=None) -> None:
+    """Menyimpan data tugas akhir (satu baris)."""
+    with koneksi(db_path) as conn:
+        conn.execute(
+            "INSERT INTO tugas_akhir (id, jalur, jenis_luaran, similarity, "
+            "nilai_ta, status_validasi) VALUES (1, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET jalur = excluded.jalur, "
+            "jenis_luaran = excluded.jenis_luaran, "
+            "similarity = excluded.similarity, "
+            "nilai_ta = excluded.nilai_ta, "
+            "status_validasi = excluded.status_validasi",
+            (str(jalur or "Skripsi"), str(jenis_luaran or ""),
+             (float(similarity) if similarity is not None else None),
+             str(nilai_ta or ""), str(status_validasi or "Belum")),
+        )

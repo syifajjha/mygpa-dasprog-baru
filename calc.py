@@ -1488,3 +1488,271 @@ def semua_mk_semua_semester(daftar_semester: list[dict]) -> list[dict]:
         for mk in sem.get("mk", []) or []:
             hasil.append(mk)
     return hasil
+
+
+# ---------------------------------------------------------------------------
+# 14) SYARAT LULUS UMS: CEK AKADEMIK, BATAS D, SIMILARITY, CUM LAUDE
+# ---------------------------------------------------------------------------
+# Default aturan (dapat diubah lewat Pengaturan). Angka ini hanya default —
+# pengguna harus memastikan sesuai ketentuan UMS.
+SYARAT_LULUS_DEFAULT = {
+    "sks_lulus_target": 144.0,
+    "ipk_lulus_min": 2.00,
+    "batas_sks_d": 14.0,
+    "similarity_maks": 25.0,
+    "cumlaude_ipk_min": 3.51,
+    "cumlaude_semester_maks": 8,
+    "skor_bahasa_min": 500.0,
+    "skpi_poin_min": 100.0,
+}
+
+# Daftar jenis luaran pengganti tugas akhir (teks ditulis sendiri).
+JENIS_LUARAN_DEFAULT = [
+    "Publikasi jurnal",
+    "Prosiding seminar",
+    "HAKI atau paten",
+    "Produk teknologi tepat guna",
+    "PKM tingkat nasional",
+]
+
+# Daftar dasar aturan (nomor & nama peraturan saja, tanpa menyalin pasal).
+DASAR_ATURAN_DEFAULT = [
+    "Peraturan Rektor UMS tentang pembimbingan dan penilaian tugas akhir berbasis keluaran",
+    "Keputusan Rektor UMS tentang tata tertib mahasiswa",
+    "SK Rektor UMS tentang pedoman kegiatan kemahasiswaan",
+    "Peraturan Rektor UMS tentang pola hidup Islami",
+]
+
+
+def cek_batas_d(daftar_semester: list[dict], skala: dict | None = None,
+                batas: float | None = None) -> dict:
+    """Menghitung total SKS bernilai D (percobaan terakhir) dan status batas.
+
+    Status "Terpenuhi" bila total SKS D <= batas.
+    """
+    skala = skala or SKALA_DEFAULT
+    try:
+        batas = float(batas) if batas is not None else SYARAT_LULUS_DEFAULT["batas_sks_d"]
+    except (TypeError, ValueError):
+        batas = SYARAT_LULUS_DEFAULT["batas_sks_d"]
+    # Percobaan terakhir per nama mata kuliah (sama seperti hitung IPK).
+    terakhir: dict[str, dict] = {}
+    for sem in daftar_semester or []:
+        for mk in sem.get("mk", []) or []:
+            kunci = normalisasi_nama(mk.get("nama"))
+            sks = sks_valid(mk.get("sks"))
+            nilai = str(mk.get("nilai", "") or "").strip().upper()
+            if not kunci or sks <= 0 or not nilai or nilai == NILAI_KOSONG:
+                continue
+            terakhir[kunci] = {"sks": sks, "nilai": nilai}
+    total_d = sum(v["sks"] for v in terakhir.values() if v["nilai"] == "D")
+    status = "Terpenuhi" if total_d <= batas + 1e-9 else "Belum terpenuhi"
+    return {"total_sks_d": total_d, "batas": batas, "status": status}
+
+
+def cek_ada_nilai_e(daftar_semester: list[dict],
+                    skala: dict | None = None) -> dict:
+    """Cek apakah ada nilai E (pada percobaan terakhir). Harus 0."""
+    terakhir: dict[str, dict] = {}
+    for sem in daftar_semester or []:
+        for mk in sem.get("mk", []) or []:
+            kunci = normalisasi_nama(mk.get("nama"))
+            sks = sks_valid(mk.get("sks"))
+            nilai = str(mk.get("nilai", "") or "").strip().upper()
+            if not kunci or sks <= 0 or not nilai or nilai == NILAI_KOSONG:
+                continue
+            terakhir[kunci] = {"sks": sks, "nilai": nilai}
+    jumlah_e = sum(1 for v in terakhir.values() if v["nilai"] == "E")
+    return {
+        "ada_e": jumlah_e > 0,
+        "jumlah_e": jumlah_e,
+        "status": "Terpenuhi" if jumlah_e == 0 else "Belum terpenuhi",
+    }
+
+
+def cek_syarat_akademik(daftar_semester: list[dict],
+                        skala: dict | None = None,
+                        aturan: dict | None = None) -> dict:
+    """Ringkasan akademik kelulusan: SKS lulus, IPK minimum, nilai E, SKS D.
+
+    Mengembalikan dict dengan:
+      ada_data, sks_lulus, target_sks, persen_sks (None bila belum ada data),
+      ipk, ipk_min, status_ipk, status_e, status_d, total_sks_d, batas_d,
+      semua_terpenuhi.
+    """
+    skala = skala or SKALA_DEFAULT
+    a = dict(SYARAT_LULUS_DEFAULT)
+    if aturan:
+        a.update({k: v for k, v in aturan.items() if v is not None})
+    cum = ipk_kumulatif(daftar_semester, skala)
+    ipk = cum["ipk"]
+    ada_data = ipk is not None and cum["total_sks"] > 0
+    sks_lulus = total_sks_lulus(daftar_semester, skala)
+    target_sks = float(a["sks_lulus_target"] or 0)
+    if not ada_data:
+        return {
+            "ada_data": False, "sks_lulus": 0.0, "target_sks": target_sks,
+            "persen_sks": None, "ipk": None,
+            "ipk_min": float(a["ipk_lulus_min"] or 0),
+            "status_ipk": "Belum terpenuhi",
+            "status_sks": "Belum terpenuhi",
+            "status_e": "Belum terpenuhi",
+            "status_d": "Belum terpenuhi",
+            "total_sks_d": 0.0, "batas_d": float(a["batas_sks_d"] or 0),
+            "jumlah_e": 0,
+            "semua_terpenuhi": False,
+        }
+    persen = None
+    if target_sks > 0:
+        persen = min(100.0, max(0.0, sks_lulus / target_sks * 100.0))
+    ipk_min = float(a["ipk_lulus_min"] or 0)
+    status_ipk = "Terpenuhi" if ipk >= ipk_min - 1e-9 else "Belum terpenuhi"
+    status_sks = ("Terpenuhi" if sks_lulus >= target_sks - 1e-9
+                  else "Belum terpenuhi")
+    e = cek_ada_nilai_e(daftar_semester, skala)
+    d = cek_batas_d(daftar_semester, skala, a["batas_sks_d"])
+    semua = (status_ipk == "Terpenuhi" and status_sks == "Terpenuhi"
+             and e["status"] == "Terpenuhi" and d["status"] == "Terpenuhi")
+    return {
+        "ada_data": True, "sks_lulus": sks_lulus, "target_sks": target_sks,
+        "persen_sks": persen, "ipk": ipk, "ipk_min": ipk_min,
+        "status_ipk": status_ipk, "status_sks": status_sks,
+        "status_e": e["status"], "status_d": d["status"],
+        "total_sks_d": d["total_sks_d"], "batas_d": d["batas"],
+        "jumlah_e": e["jumlah_e"],
+        "semua_terpenuhi": semua,
+    }
+
+
+def cek_similarity(similarity: float | None,
+                   batas: float | None = None) -> dict:
+    """Cek indeks kesamaan tugas akhir (%). Memenuhi bila <= batas (default 25)."""
+    try:
+        batas = float(batas) if batas is not None else SYARAT_LULUS_DEFAULT["similarity_maks"]
+    except (TypeError, ValueError):
+        batas = SYARAT_LULUS_DEFAULT["similarity_maks"]
+    if similarity is None:
+        return {"similarity": None, "batas": batas, "status": "Belum terpenuhi"}
+    try:
+        s = float(similarity)
+    except (TypeError, ValueError):
+        return {"similarity": None, "batas": batas, "status": "Belum terpenuhi"}
+    return {"similarity": s, "batas": batas,
+            "status": "Memenuhi" if s <= batas + 1e-9 else "Tidak memenuhi"}
+
+
+def cek_aik(daftar_semester: list[dict], skala: dict | None = None,
+            minimal: str = "C") -> dict:
+    """Cek mata kuliah AIK (nama mengandung 'AIK' atau 'Agama Islam').
+
+    Semua mata kuliah bertanda AIK harus bernilai minimal C (bobot >= C).
+    Mengembalikan: daftar_mk_aik, ada_aik, semua_minimal_c, status.
+    """
+    skala = skala or SKALA_DEFAULT
+    batas_bobot = float(skala.get(str(minimal).upper(), 2.0))
+    terakhir: dict[str, dict] = {}
+    for sem in daftar_semester or []:
+        for mk in sem.get("mk", []) or []:
+            nama = str(mk.get("nama", "") or "").strip()
+            kunci = normalisasi_nama(nama)
+            nilai = str(mk.get("nilai", "") or "").strip().upper()
+            sks = sks_valid(mk.get("sks"))
+            if not kunci or sks <= 0:
+                continue
+            is_aik = ("aik" in kunci or "agama islam" in kunci
+                      or "al-islam" in kunci)
+            if is_aik:
+                terakhir[kunci] = {"nama": nama, "nilai": nilai, "sks": sks}
+    daftar = list(terakhir.values())
+    if not daftar:
+        return {"daftar_mk_aik": [], "ada_aik": False,
+                "semua_minimal_c": None, "status": "Tidak bisa dicek otomatis"}
+    semua = True
+    for mk in daftar:
+        bobot = bobot_dari(mk["nilai"], skala)
+        if bobot is None or bobot < batas_bobot - 1e-9:
+            semua = False
+            mk["memenuhi"] = False
+        else:
+            mk["memenuhi"] = True
+    return {"daftar_mk_aik": daftar, "ada_aik": True,
+            "semua_minimal_c": semua,
+            "status": "Terpenuhi" if semua else "Belum terpenuhi"}
+
+
+def cek_predikat_cumlaude(daftar_semester: list[dict],
+                          skala: dict | None = None,
+                          aturan: dict | None = None,
+                          cek_manual: dict | None = None) -> dict:
+    """Cek syarat Cumlaude saja (tingkat predikat lain tidak ditambahkan).
+
+    Syarat (dari Pengaturan):
+      - IPK >= cumlaude_ipk_min (default 3.51, maksimal 4.00)
+      - semester ditempuh <= cumlaude_semester_maks (default 8, bisa diubah ke 10)
+      - tidak ada mata kuliah yang diulang
+      - nilai tugas akhir A
+    Status tiap syarat: "Terpenuhi", "Belum", atau "Tidak bisa dicek otomatis".
+    """
+    skala = skala or SKALA_DEFAULT
+    a = dict(SYARAT_LULUS_DEFAULT)
+    if aturan:
+        a.update({k: v for k, v in aturan.items() if v is not None})
+    cek_manual = cek_manual or {}
+    cum = ipk_kumulatif(daftar_semester, skala)
+    ipk = cum["ipk"]
+    semester = jumlah_semester_ditempuh(daftar_semester)
+    mengulang = jumlah_mata_kuliah_diulang(daftar_semester)
+
+    ipk_min = float(a["cumlaude_ipk_min"] or 0)
+    sem_maks = int(a["cumlaude_semester_maks"] or 0)
+    status_ipk = ("Terpenuhi" if ipk is not None and ipk >= ipk_min - 1e-9
+                  else "Belum")
+    status_sem = ("Terpenuhi" if semester <= sem_maks else "Belum")
+    status_ulang = "Terpenuhi" if mengulang == 0 else "Belum"
+    nilai_ta = str(cek_manual.get("nilai_ta", "") or "").strip().upper()
+    if not nilai_ta or nilai_ta == NILAI_KOSONG:
+        status_ta = "Tidak bisa dicek otomatis"
+    else:
+        status_ta = "Terpenuhi" if nilai_ta == "A" else "Belum"
+
+    syarat = [
+        {"syarat": "IPK minimum", "nilai": ipk, "syarat_nilai": ipk_min,
+         "status": status_ipk},
+        {"syarat": "Maksimal semester", "nilai": semester,
+         "syarat_nilai": sem_maks, "status": status_sem},
+        {"syarat": "Tidak ada mata kuliah diulang", "nilai": mengulang,
+         "syarat_nilai": 0, "status": status_ulang},
+        {"syarat": "Nilai tugas akhir A", "nilai": nilai_ta or "-",
+         "syarat_nilai": "A", "status": status_ta},
+    ]
+    semua_terpenuhi = all(s["status"] == "Terpenuhi" for s in syarat)
+    return {"ipk": ipk, "ipk_min": ipk_min, "semester": semester,
+            "semester_maks": sem_maks, "mengulang": mengulang,
+            "nilai_ta": nilai_ta, "syarat": syarat,
+            "semua_terpenuhi": semua_terpenuhi}
+
+
+def cek_skpi_kualitatif(poin: float | None, ambang: float | None,
+                        divalidasi: bool) -> dict:
+    """Status checklist SKPI: poin >= ambang dan sudah divalidasi Kaprodi."""
+    if poin is None or ambang is None:
+        return {"status": "Belum", "poin": poin, "ambang": ambang}
+    try:
+        ok_poin = float(poin) >= float(ambang) - 1e-9
+    except (TypeError, ValueError):
+        ok_poin = False
+    return {"status": "Sudah" if (ok_poin and bool(divalidasi)) else "Belum",
+            "poin": poin, "ambang": ambang, "poin_cukup": ok_poin}
+
+
+def cek_bahasa_skor(skor: float | None, minimum: float | None,
+                    sertifikat_ada: bool) -> dict:
+    """Status checklist sertifikat bahasa Inggris."""
+    if skor is None or minimum is None:
+        return {"status": "Belum", "skor": skor, "minimum": minimum}
+    try:
+        cukup = float(skor) >= float(minimum) - 1e-9
+    except (TypeError, ValueError):
+        cukup = False
+    return {"status": "Sudah" if (cukup and bool(sertifikat_ada)) else "Belum",
+            "skor": skor, "minimum": minimum, "skor_cukup": cukup}

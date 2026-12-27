@@ -42,6 +42,10 @@ db.siapkan_tabel_rencana()
 db.siapkan_tabel_batas_sks()
 # Kolom target di tabel pengaturan yang sudah ada (bukan tabel baru).
 db.siapkan_kolom_target()
+# Kolom ambang syarat kelulusan + tabel checklist_kualitatif & tugas_akhir.
+db.siapkan_kolom_syarat_lulus()
+db.siapkan_tabel_checklist()
+db.siapkan_tabel_tugas_akhir()
 
 # ---------------------------------------------------------------------------
 # BANNER HEADER
@@ -1508,6 +1512,275 @@ def hal_target() -> None:
                    "dilakukan tiap semester dengan penambahan SKS × asumsi IP.")
 
 
+def hal_syarat_lulus() -> None:
+    """Halaman Syarat Lulus UMS — 4 tab pemeriksaan kelulusan."""
+    st.title("🎓 Syarat Lulus UMS")
+    st.caption("Cek syarat akademik dan non-akademik kelulusan berdasarkan "
+               "aturan yang dicatat di Pengaturan. Pemeriksaan kualitatif "
+               "dilakukan manual oleh kamu.")
+
+    skala = db.ambil_pengaturan()["skala"]
+    data_semester = db.ambil_semua_data()
+    aturan = db.ambil_syarat_lulus()
+    ta = db.ambil_tugas_akhir()
+    checklist = {c["kode"]: c for c in db.ambil_checklist()}
+
+    tab1, tab2, tab3, tab4 = st.tabs([
+        "Ringkasan Akademik", "Syarat Non-Akademik", "Tugas Akhir",
+        "Predikat dan Dasar Aturan",
+    ])
+
+    # --------------------------------------------------------------
+    # 1) Ringkasan Akademik
+    # --------------------------------------------------------------
+    with tab1:
+        st.subheader("Ringkasan Akademik")
+        hasil = calc.cek_syarat_akademik(data_semester, skala, aturan)
+        if not hasil["ada_data"]:
+            st.info("Belum ada data nilai")
+        else:
+            st.markdown(f"**Progres SKS lulus: {hasil['sks_lulus']:g} / "
+                        f"{hasil['target_sks']:g} SKS — "
+                        f"{hasil['persen_sks']:.0f}%**")
+            st.progress(min(1.0, max(0.0, (hasil["persen_sks"] or 0) / 100.0)),
+                        text=(f"{hasil['sks_lulus']:g} / "
+                              f"{hasil['target_sks']:g} SKS lulus "
+                              f"({hasil['persen_sks']:.0f}%)"))
+            df_ak = pd.DataFrame([
+                {"Pemeriksaan": "Progres SKS lulus",
+                 "Angka": f"{hasil['sks_lulus']:g} / {hasil['target_sks']:g} SKS",
+                 "Status": hasil["status_sks"]},
+                {"Pemeriksaan": "IPK minimum kelulusan",
+                 "Angka": f"IPK {calc.format_angka(hasil['ipk'], 2)} "
+                          f"(min {calc.format_angka(hasil['ipk_min'], 2)})",
+                 "Status": hasil["status_ipk"]},
+                {"Pemeriksaan": "Tidak ada nilai E",
+                 "Angka": f"{hasil['jumlah_e']} mata kuliah bernilai E",
+                 "Status": hasil["status_e"]},
+                {"Pemeriksaan": "Total SKS nilai D",
+                 "Angka": f"{hasil['total_sks_d']:g} / {hasil['batas_d']:g} SKS",
+                 "Status": hasil["status_d"]},
+            ])
+            st.dataframe(df_ak, hide_index=True, width="stretch")
+            st.caption("Semua batas diambil dari Pengaturan; sesuaikan dengan "
+                       "aturan UMS. Nilai D dihitung dari percobaan terakhir.")
+
+    # --------------------------------------------------------------
+    # 2) Syarat Non-Akademik
+    # --------------------------------------------------------------
+    with tab2:
+        st.subheader("Syarat Non-Akademik")
+        st.caption("Checklist manual — keabsahan sertifikat dan kegiatan "
+                   "diperiksa manual.")
+
+        # --- SKPI ---
+        with st.expander("SKPI (poin keaktifan)", expanded=True):
+            c1, c2 = st.columns(2)
+            poin_skpi = c1.number_input(
+                "Poin keaktifan tercatat (STAR UMS)", min_value=0.0,
+                max_value=1000.0, step=1.0,
+                value=float(checklist.get("skpi_poin", {}).get("keterangan")
+                            or 0) if False else 0.0,
+                key="sl_skpi_poin")
+            ambang_skpi = c2.number_input(
+                "Ambang minimum fakultas (dari Pengaturan)", min_value=0.0,
+                max_value=1000.0, step=1.0,
+                value=float(aturan.get("skpi_poin_min") or 0.0),
+                key="sl_skpi_ambang", disabled=True)
+            validasi_skpi = st.checkbox("Sudah divalidasi Kaprodi",
+                                        key="sl_skpi_validasi")
+            status_skpi = calc.cek_skpi_kualitatif(poin_skpi, ambang_skpi,
+                                                   validasi_skpi)
+            st.caption(f"Keterangan: poin {poin_skpi:g} / ambang "
+                       f"{ambang_skpi:g} · validasi Kaprodi "
+                       f"{'sudah' if validasi_skpi else 'belum'}.")
+            st.markdown(f"**Status: {status_skpi['status']}**")
+            if st.button("💾 Simpan checklist SKPI", key="btn_simpan_skpi"):
+                db.simpan_checklist("skpi_poin", status_skpi["status"],
+                                    f"poin={poin_skpi:g}; ambang={ambang_skpi:g}")
+                flash("sukses", "Checklist SKPI disimpan.")
+                st.rerun()
+
+        # --- Sertifikat bahasa Inggris ---
+        with st.expander("Sertifikat bahasa Inggris", expanded=True):
+            c1, c2 = st.columns(2)
+            skor_bahasa = c1.number_input(
+                "Skor bahasa Inggris", min_value=0.0, max_value=1000.0,
+                step=1.0, value=0.0, key="sl_skor_bahasa")
+            minimum_bahasa = c2.number_input(
+                "Skor minimum (dari Pengaturan)", min_value=0.0,
+                max_value=1000.0, step=1.0,
+                value=float(aturan.get("skor_bahasa_min") or 0.0),
+                key="sl_min_bahasa", disabled=True)
+            sertifikat_ada = st.checkbox(
+                "Sertifikat dari LBIPU sudah dimiliki", key="sl_bahasa_ada")
+            status_bahasa = calc.cek_bahasa_skor(skor_bahasa, minimum_bahasa,
+                                                 sertifikat_ada)
+            st.markdown(f"**Status: {status_bahasa['status']}**")
+            if st.button("💾 Simpan checklist bahasa", key="btn_simpan_bahasa"):
+                db.simpan_checklist("bahasa_skor", status_bahasa["status"],
+                                    f"skor={skor_bahasa:g}; min={minimum_bahasa:g}")
+                flash("sukses", "Checklist bahasa disimpan.")
+                st.rerun()
+
+        # --- AIK ---
+        with st.expander("AIK (Agama Islam) dan kegiatan wajib", expanded=True):
+            aik = calc.cek_aik(data_semester, skala, "C")
+            if not aik["ada_aik"]:
+                st.info("Belum ada mata kuliah AIK di data.")
+            else:
+                st.caption("Cek otomatis: semua mata kuliah bertanda AIK "
+                           "bernilai minimal C.")
+                df_aik = pd.DataFrame([{
+                    "Mata kuliah": m["nama"], "SKS": f"{m['sks']:g}",
+                    "Nilai": m["nilai"] or "-",
+                    "Status": "Memenuhi" if m.get("memenuhi") else "Belum",
+                } for m in aik["daftar_mk_aik"]])
+                st.dataframe(df_aik, hide_index=True, width="stretch")
+                st.markdown(f"**Status AIK: {aik['status']}**")
+            kegiatan = {}
+            k1, k2, k3 = st.columns(3)
+            kegiatan["mentoring"] = k1.checkbox("Mentoring",
+                                                key="sl_keg_mentoring")
+            kegiatan["masta"] = k2.checkbox("Masta", key="sl_keg_masta")
+            kegiatan["baitul_arqom"] = k3.checkbox("Baitul Arqom",
+                                                   key="sl_keg_baitul")
+            semua_kegiatan = all(kegiatan.values())
+            st.markdown(f"**Status kegiatan wajib: "
+                        f"{'Sudah' if semua_kegiatan else 'Belum'}**")
+            if st.button("💾 Simpan checklist AIK & kegiatan", key="btn_simpan_aik"):
+                db.simpan_checklist(
+                    "aik_dan_kegiatan",
+                    ("Sudah" if semua_kegiatan and
+                     (not aik["ada_aik"] or aik["semua_minimal_c"]) else "Belum"),
+                    "mentoring={}; masta={}; baitul={}".format(
+                        kegiatan["mentoring"], kegiatan["masta"],
+                        kegiatan["baitul_arqom"]))
+                flash("sukses", "Checklist AIK & kegiatan disimpan.")
+                st.rerun()
+
+        # --- Bebas tanggungan ---
+        with st.expander("Bebas tanggungan administrasi", expanded=True):
+            b1, b2, b3 = st.columns(3)
+            t1 = b1.checkbox("Tidak ada tunggakan administrasi",
+                             key="sl_adm")
+            t2 = b2.checkbox("Tidak ada pinjaman buku perpustakaan",
+                             key="sl_perpus")
+            t3 = b3.checkbox("Softcopy karya ilmiah sudah diunggah ke repositori",
+                             key="sl_repo")
+            status_tanggungan = ("Sudah" if (t1 and t2 and t3) else "Belum")
+            st.markdown(f"**Status bebas tanggungan: {status_tanggungan}**")
+            if st.button("💾 Simpan checklist tanggungan", key="btn_simpan_tangg"):
+                db.simpan_checklist("bebas_tanggungan", status_tanggungan,
+                                    f"adm={t1}; perpus={t2}; repo={t3}")
+                flash("sukses", "Checklist bebas tanggungan disimpan.")
+                st.rerun()
+
+        st.warning("Keabsahan sertifikat dan kegiatan diperiksa manual oleh "
+                   "pihak berwenang (Kaprodi/BAAK). Simpan keterangan sesuai "
+                   "bukti yang kamu miliki.")
+
+    # --------------------------------------------------------------
+    # 3) Tugas Akhir
+    # --------------------------------------------------------------
+    with tab3:
+        st.subheader("Tugas Akhir")
+        jalur = st.radio("Jalur tugas akhir", ["Skripsi", "Luaran pengganti"],
+                         index=(1 if ta["jalur"] == "Luaran pengganti" else 0),
+                         horizontal=True, key="ta_jalur")
+        jenis_luaran = ta["jenis_luaran"] or ""
+        if jalur == "Luaran pengganti":
+            pilihan_luaran = list(calc.JENIS_LUARAN_DEFAULT)
+            if jenis_luaran and jenis_luaran not in pilihan_luaran:
+                pilihan_luaran.append(jenis_luaran)
+            idx = (pilihan_luaran.index(jenis_luaran)
+                   if jenis_luaran in pilihan_luaran else 0)
+            jenis_luaran = st.selectbox("Jenis luaran", pilihan_luaran,
+                                        index=idx, key="ta_jenis_luaran")
+
+        c1, c2 = st.columns(2)
+        with c1:
+            sim_teks = st.text_input(
+                "Indeks kesamaan (similarity) dalam %", value=(
+                    f"{ta['similarity']:.0f}" if ta["similarity"] is not None else ""),
+                placeholder="mis. 20 atau 20,5", key="ta_similarity_teks")
+            sim = calc.parse_angka_desimal(sim_teks, default=0.0) if sim_teks.strip() else None
+        with c2:
+            opsi_ta = ["-", "A", "AB", "B", "BC", "C", "D", "E"]
+            nilai_ta = st.selectbox(
+                "Nilai tugas akhir (huruf)", opsi_ta,
+                index=(opsi_ta.index(ta["nilai_ta"]) if ta["nilai_ta"] in opsi_ta else 0),
+                key="ta_nilai_ta")
+        status_validasi = st.radio(
+            "Status validasi luaran",
+            ["Belum", "Sudah divalidasi Kaprodi", "Sudah divalidasi Dekan"],
+            index=(0 if ta["status_validasi"] not in (
+                "Belum", "Sudah divalidasi Kaprodi", "Sudah divalidasi Dekan")
+                else ["Belum", "Sudah divalidasi Kaprodi",
+                      "Sudah divalidasi Dekan"].index(ta["status_validasi"])),
+            horizontal=True, key="ta_status_validasi")
+
+        if (jalur != ta["jalur"] or jenis_luaran != ta["jenis_luaran"]
+                or sim != ta["similarity"]
+                or nilai_ta != ta["nilai_ta"]
+                or status_validasi != ta["status_validasi"]):
+            db.simpan_tugas_akhir(jalur, jenis_luaran, sim, nilai_ta,
+                                  status_validasi)
+
+        st.divider()
+        st.markdown("**Cek indeks kesamaan**")
+        hasil_sim = calc.cek_similarity(sim, aturan["similarity_maks"])
+        k1, k2 = st.columns(2)
+        k1.metric("Indeks kesamaan", f"{hasil_sim['similarity']:g}%" if hasil_sim["similarity"] is not None else "-")
+        k2.metric("Status", hasil_sim["status"])
+        st.caption(f"Batas maksimum dari Pengaturan: "
+                   f"{hasil_sim['batas']:g}%. Memenuhi bila maksimal batas ini.")
+        if jalur == "Luaran pengganti":
+            st.info(f"Jalur luaran pengganti dipilih: {jenis_luaran or '-'} · "
+                    f"validasi: {status_validasi}")
+        st.caption("Data tugas akhir disimpan di SQLite; verifikasi aturan "
+                   "ke prodi/BAAK UMS.")
+
+    # --------------------------------------------------------------
+    # 4) Predikat dan Dasar Aturan
+    # --------------------------------------------------------------
+    with tab4:
+        st.subheader("Predikat dan Dasar Aturan")
+        st.caption("Hanya predikat Cumlaude yang ditampilkan sebagai default "
+                   "(syarat dari Pengaturan). Predikat lain tidak ditambahkan "
+                   "di sini.")
+        cek_cum = calc.cek_predikat_cumlaude(
+            data_semester, skala, aturan, {"nilai_ta": ta["nilai_ta"]})
+        df_cum = pd.DataFrame([{
+            "Predikat": "Cumlaude",
+            "Syarat IPK": f">= {cek_cum['ipk_min']:.2f} (sampai 4.00)",
+            "Maksimal semester": f"{cek_cum['semester_maks']} (boleh diubah ke 10 sesuai ketentuan fakultas)",
+            "Tidak ada MK diulang": next(
+                (s["status"] for s in cek_cum["syarat"]
+                 if s["syarat"] == "Tidak ada mata kuliah diulang"), "Belum"),
+            "Nilai tugas akhir A": next(
+                (s["status"] for s in cek_cum["syarat"]
+                 if s["syarat"] == "Nilai tugas akhir A"), "Tidak bisa dicek otomatis"),
+            "Status IPK": next(
+                (s["status"] for s in cek_cum["syarat"]
+                 if s["syarat"] == "IPK minimum"), "Belum"),
+            "Status semester": next(
+                (s["status"] for s in cek_cum["syarat"]
+                 if s["syarat"] == "Maksimal semester"), "Belum"),
+        }])
+        st.dataframe(df_cum, hide_index=True, width="stretch")
+        st.caption(f"IPK kamu saat ini: {calc.format_angka(cek_cum['ipk'], 2)} · "
+                   f"semester ditempuh: {cek_cum['semester']} · "
+                   f"mata kuliah diulang: {cek_cum['mengulang']}.")
+
+        st.subheader("Dasar aturan")
+        st.markdown("\n".join(f"- {a}" for a in calc.DASAR_ATURAN_DEFAULT))
+        st.caption("Daftar nomor dan nama peraturan saja; isi pasal tidak "
+                   "disalin. Sesuaikan dengan dokumen resmi UMS.")
+        st.warning("Verifikasi ulang syarat ini ke BAAK UMS atau Buku Panduan "
+                   "Akademik sebelum dipakai untuk keputusan.")
+
+
 def hal_statistik() -> None:
     """Halaman Statistik Nilai: sebaran, kontribusi, dampak perbaikan."""
     st.title("📊 Statistik Nilai")
@@ -1626,6 +1899,7 @@ GRUP_MENU = {
         ("📊 Statistik Nilai", hal_statistik),
     ],
     "Lainnya": [
+        ("🎓 Syarat Lulus UMS", hal_syarat_lulus),
         ("⚙️ Pengaturan", hal_pengaturan),
         ("💾 Data", hal_data),
     ],
@@ -1644,6 +1918,7 @@ SLUG_HALAMAN = {
     "🔁 Simulasi Ulang Nilai": "simulasi-ulang-nilai",
     "🎯 Target Saya": "target-saya",
     "📊 Statistik Nilai": "statistik-nilai",
+    "🎓 Syarat Lulus UMS": "syarat-lulus-ums",
     "⚙️ Pengaturan": "pengaturan",
     "💾 Data": "data",
 }
