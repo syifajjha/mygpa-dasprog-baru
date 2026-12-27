@@ -640,3 +640,83 @@ def test_format_ip_dua_desimal():
     assert calc.format_ip_dua_desimal(3.0) == "3.00"
     assert calc.format_ip_dua_desimal(3.5) == "3.50"
     assert calc.format_ip_dua_desimal(None) == "-"
+
+
+# ---------------------------------------------------------------------------
+# 10) SIMULASI ULANG NILAI (NILAI BARU MENGGANTIKAN NILAI LAMA)
+# ---------------------------------------------------------------------------
+def _semester_ulang():
+    """Data contoh: Algoritma diulang di semester 2 (percobaan terakhir)."""
+    return [
+        {"nama": "Semester 1", "mk": [
+            {"nama": "Algoritma", "sks": 3, "nilai": "C"},
+            {"nama": "Matematika", "sks": 2, "nilai": "B"},
+        ]},
+        {"nama": "Semester 2", "mk": [
+            {"nama": "  ALGORITMA  ", "sks": 3, "nilai": "B"},
+            {"nama": "Fisika", "sks": 2, "nilai": "A"},
+        ]},
+    ]
+
+
+def test_ipk_jika_diulang_nama_tidak_peka_huruf_dan_spasi():
+    """Nama dengan huruf besar/kecil & spasi berbeda tetap cocok."""
+    data = _semester_ulang()
+    # IPK sekarang: Algoritma pakai percobaan terakhir B (3), Matematika B (3),
+    # Fisika A (4): (3*3 + 2*3 + 2*4)/7 = 23/7 ≈ 3.2857
+    hasil = calc.ipk_jika_diulang(data, "algoritma", "A", SKALA)
+    assert hasil["ditemukan"] is True
+    assert hasil["ipk_sekarang"] == pytest.approx(23 / 7)
+    # Ganti percobaan terakhir Algoritma jadi A: (3*4 + 2*3 + 2*4)/7 = 26/7
+    assert hasil["ipk_diulang"] == pytest.approx(26 / 7)
+    assert hasil["jumlah_kemunculan"] == 2
+
+
+def test_ipk_jika_diulang_hanya_ke_percobaan_terakhir():
+    """Nilai baru hanya menggantikan percobaan terakhir, bukan yang pertama."""
+    data = _semester_ulang()
+    hasil = calc.ipk_jika_diulang(data, "Algoritma", "D", SKALA)
+    # Jika yang diganti percobaan pertama (C→D), hasilnya beda dari 26/7 dsb.
+    # Percobaan terakhir B (3) → D (1): (3*1 + 2*3 + 2*4)/7 = 17/7
+    assert hasil["ipk_diulang"] == pytest.approx(17 / 7)
+    assert hasil["semester_terakhir"] == "Semester 2"
+    assert hasil["nilai_lama"].upper() == "B"
+
+
+def test_ipk_jika_diulang_tidak_berubah_data_asli():
+    """Fungsi tidak mengubah data asli yang diberikan."""
+    data = _semester_ulang()
+    sebelum = [dict(mk) for sem in data for mk in sem["mk"]]
+    calc.ipk_jika_diulang(data, "Algoritma", "A", SKALA)
+    sesudah = [dict(mk) for sem in data for mk in sem["mk"]]
+    assert sebelum == sesudah
+
+
+def test_ipk_jika_diulang_nama_tidak_ditemukan():
+    """Nama tidak ada di data → None + pesan jelas."""
+    data = _semester_ulang()
+    hasil = calc.ipk_jika_diulang(data, "Kimia", "A", SKALA)
+    assert hasil["ditemukan"] is False
+    assert hasil["ipk_diulang"] is None
+    assert hasil["pesan"] == "Mata kuliah tidak ditemukan. Isi dulu di menu IP Semester."
+    # IPK sekarang tetap dihitung dari data tersimpan.
+    assert hasil["ipk_sekarang"] == pytest.approx(23 / 7)
+
+
+def test_ipk_jika_diulang_nama_kosong():
+    """Nama kosong/spasi saja → pesan 'Isi nama mata kuliah' dan None."""
+    data = _semester_ulang()
+    for nama in ("", "   ", None):
+        hasil = calc.ipk_jika_diulang(data, nama, "A", SKALA)
+        assert hasil["ditemukan"] is False
+        assert hasil["ipk_diulang"] is None
+        assert hasil["pesan"] == "Isi nama mata kuliah"
+
+
+def test_ipk_jika_diulang_skala_kustom():
+    """Skala nilai kustom dari Pengaturan dipakai dalam perhitungan."""
+    data = [{"nama": "S1", "mk": [{"nama": "X", "sks": 2, "nilai": "B"}]}]
+    skala_kustom = {"A": 4.0, "B": 3.0, "C": 2.0}
+    hasil = calc.ipk_jika_diulang(data, "x", "A", skala_kustom)
+    assert hasil["ipk_sekarang"] == pytest.approx(3.0)
+    assert hasil["ipk_diulang"] == pytest.approx(4.0)

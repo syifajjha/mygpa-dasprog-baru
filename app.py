@@ -1172,6 +1172,45 @@ def hal_skenario() -> None:
                "Data skenario tidak disimpan ke database.")
 
 
+def hal_ulang_nilai() -> None:
+    """Halaman Simulasi Ulang Nilai (nilai baru menggantikan nilai lama)."""
+    st.title("🔁 Simulasi Ulang Nilai")
+    st.caption("Ketik nama mata kuliah yang sudah ada di data, lalu pilih nilai "
+               "barunya. Hasil ini hanya simulasi dan tidak mengubah data.")
+
+    # Data & skala hanya diambil lewat db.py.
+    skala = db.ambil_pengaturan()["skala"]
+    data_semester = db.ambil_semua_data()
+    opsi = opsi_nilai(skala, dengan_kosong=False)  # A, AB, B, BC, C, D, E
+
+    c1, c2 = st.columns([2, 1])
+    nama_mk = c1.text_input("Nama mata kuliah",
+                            placeholder="Ketik nama mata kuliah",
+                            key="ulang_nama_mk")
+    nilai_baru = c2.selectbox("Nilai baru", opsi, key="ulang_nilai_baru")
+
+    # Semua perhitungan lewat calc.py (fungsi murni).
+    hasil = calc.ipk_jika_diulang(data_semester, nama_mk, nilai_baru, skala)
+
+    if hasil["pesan"] == "Isi nama mata kuliah":
+        st.info("Isi nama mata kuliah")
+    elif not hasil["ditemukan"]:
+        st.warning(hasil["pesan"])
+        if hasil["ipk_sekarang"] is not None:
+            st.metric("IPK sekarang", calc.format_angka(hasil["ipk_sekarang"], 2))
+    else:
+        k1, k2 = st.columns(2)
+        k1.metric("IPK sekarang", calc.format_angka(hasil["ipk_sekarang"], 2))
+        k2.metric("IPK jika diulang", calc.format_angka(hasil["ipk_diulang"], 2))
+        st.caption("Nilai baru menggantikan nilai percobaan terakhir mata "
+                   "kuliah ini.")
+        if hasil["jumlah_kemunculan"] > 1:
+            st.caption(f"Mata kuliah ini muncul {hasil['jumlah_kemunculan']} kali "
+                       f"di data; yang dipakai adalah percobaan terakhir "
+                       f"({hasil['semester_terakhir']}, nilai lama "
+                       f"{hasil['nilai_lama'] or '-'}). Data tidak diubah.")
+
+
 def hal_target() -> None:
     _halaman_segera("🎯 Target Saya")
 
@@ -1199,6 +1238,7 @@ GRUP_MENU = {
     "Rencana": [
         ("🧪 Simulasi What-if", hal_simulasi),
         ("📊 Skenario Semester Depan", hal_skenario),
+        ("🔁 Simulasi Ulang Nilai", hal_ulang_nilai),
         ("🎯 Target Saya", hal_target),
         ("🗓️ Rencana Semester", hal_rencana),
         ("📊 Statistik Nilai", hal_statistik),
@@ -1219,6 +1259,7 @@ SLUG_HALAMAN = {
     "🧮 Nilai Akhir": "nilai-akhir",
     "🧪 Simulasi What-if": "simulasi-what-if",
     "📊 Skenario Semester Depan": "skenario-semester-depan",
+    "🔁 Simulasi Ulang Nilai": "simulasi-ulang-nilai",
     "🎯 Target Saya": "target-saya",
     "🗓️ Rencana Semester": "rencana-semester",
     "📊 Statistik Nilai": "statistik-nilai",

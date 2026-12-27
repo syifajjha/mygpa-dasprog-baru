@@ -908,3 +908,93 @@ def format_ip_dua_desimal(nilai: float | None) -> str:
         return f"{float(nilai):.2f}"
     except (TypeError, ValueError):
         return NILAI_KOSONG
+
+
+# ---------------------------------------------------------------------------
+# 10) SIMULASI ULANG NILAI (NILAI BARU MENGGANTIKAN NILAI LAMA)
+# ---------------------------------------------------------------------------
+def ipk_jika_diulang(daftar_semester: list[dict], nama_mk: str,
+                     nilai_baru: str, skala: dict | None = None) -> dict:
+    """Menghitung IPK bila satu mata kuliah diulang dengan nilai baru.
+
+    Aturan:
+    - Pencocokan nama tidak peka huruf besar/kecil dan mengabaikan spasi
+      depan/belakang (memakai normalisasi_nama).
+    - Bila mata kuliah muncul lebih dari sekali (di semester berbeda), yang
+      dipakai adalah PERCOBAAN TERAKHIR (berdasarkan urutan semester).
+    - Nilai baru MENGGANTIKAN nilai lama; SKS tetap seperti di data.
+    - Perhitungan akhir memakai ipk_kumulatif() pada salinan data.
+
+    Mengembalikan dict:
+      ditemukan           : bool
+      ipk_sekarang        : IPK dari data tersimpan (None bila belum ada nilai)
+      ipk_diulang         : IPK setelah nilai diganti (None bila tidak ditemukan)
+      pesan               : pesan kesalahan/penjelas
+      jumlah_kemunculan   : berapa kali nama itu muncul di data
+      semester_terakhir   : nama semester percobaan terakhir yang dipakai
+      nilai_lama          : nilai huruf lama pada percobaan terakhir
+    """
+    skala = skala or SKALA_DEFAULT
+    daftar = list(daftar_semester or [])
+    ipk_kini = ipk_kumulatif(daftar, skala)["ipk"]
+
+    kunci_cari = normalisasi_nama(nama_mk)
+    if not kunci_cari:
+        return {
+            "ditemukan": False,
+            "ipk_sekarang": ipk_kini,
+            "ipk_diulang": None,
+            "pesan": "Isi nama mata kuliah",
+            "jumlah_kemunculan": 0,
+            "semester_terakhir": "",
+            "nilai_lama": "",
+        }
+
+    # Cari semua kemunculan; simpan lokasi percobaan terakhir.
+    jumlah = 0
+    lokasi_terakhir = None  # (indeks_semester, indeks_mk)
+    nilai_lama = ""
+    label_semester = ""
+    for i_sem, sem in enumerate(daftar):
+        for i_mk, mk in enumerate(sem.get("mk", []) or []):
+            if normalisasi_nama(mk.get("nama")) != kunci_cari:
+                continue
+            jumlah += 1
+            # Urutan semester di daftar dianggap urutan percobaan (yang
+            # belakangan = percobaan terbaru).
+            lokasi_terakhir = (i_sem, i_mk)
+            nilai_lama = str(mk.get("nilai", "") or "")
+            label_semester = sem.get("nama", f"Semester {i_sem + 1}")
+
+    if lokasi_terakhir is None:
+        return {
+            "ditemukan": False,
+            "ipk_sekarang": ipk_kini,
+            "ipk_diulang": None,
+            "pesan": "Mata kuliah tidak ditemukan. Isi dulu di menu IP Semester.",
+            "jumlah_kemunculan": 0,
+            "semester_terakhir": "",
+            "nilai_lama": "",
+        }
+
+    # Salinan dangkal yang cukup: daftar semester + mk disalin agar data asli
+    # tidak berubah, lalu nilai percobaan terakhir diganti.
+    salinan = []
+    for sem in daftar:
+        salin_sem = dict(sem)
+        salin_sem["mk"] = [dict(mk) for mk in (sem.get("mk", []) or [])]
+        salinan.append(salin_sem)
+    i_sem, i_mk = lokasi_terakhir
+    nilai_baru_bersih = str(nilai_baru or "").strip().upper()
+    salinan[i_sem]["mk"][i_mk]["nilai"] = nilai_baru_bersih
+
+    ipk_baru = ipk_kumulatif(salinan, skala)["ipk"]
+    return {
+        "ditemukan": True,
+        "ipk_sekarang": ipk_kini,
+        "ipk_diulang": ipk_baru,
+        "pesan": "",
+        "jumlah_kemunculan": jumlah,
+        "semester_terakhir": label_semester,
+        "nilai_lama": nilai_lama,
+    }
