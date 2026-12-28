@@ -54,13 +54,13 @@ db.siapkan_tabel_tugas_akhir()
 # Gambar banner tampil paling atas di semua halaman. Path dibentuk dari
 # lokasi app.py supaya tetap benar saat dijalankan dari folder lain.
 HEADER_IMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "banner.jpeg")
+                            "assets", "banner_mygpa_1600x900.jpg")
 
 
 def tampilkan_header() -> None:
     """Menampilkan gambar banner di bagian paling atas halaman."""
     if os.path.exists(HEADER_IMAGE):
-        st.image(HEADER_IMAGE, use_container_width=True)
+        st.image(HEADER_IMAGE, width="stretch")
 
 # ---------------------------------------------------------------------------
 # TEMA WARNA CERAH & PENGATURAN JARAK (CSS)
@@ -2135,10 +2135,10 @@ halaman_aktif = st.navigation(
     position="hidden",
 )
 
-# Header gambar & judul aplikasi tidak ditampilkan di Beranda agar halaman
-# Beranda ringan (tanpa gambar besar); halaman lain tetap seperti semula.
+# Banner MyGPA tampil di bagian paling atas untuk SEMUA menu (termasuk
+# Beranda). Judul & subjudul aplikasi tetap ada di halaman selain Beranda.
+tampilkan_header()
 if halaman_aktif.url_path != "":
-    tampilkan_header()
     st.title("🎓 MyGPA")
     st.caption("Kalkulator IP & IPK — data tersimpan otomatis di SQLite.")
     latar_beranda = False
