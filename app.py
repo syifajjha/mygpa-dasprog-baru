@@ -67,7 +67,7 @@ def tampilkan_header() -> None:
     """Menampilkan gambar banner di bagian paling atas halaman.
 
     Banner dibungkus container ber-key ``banner_mygpa`` supaya ukurannya
-    bisa diatur lewat CSS (sedang & konsisten di berbagai perangkat).
+    bisa diatur lewat CSS (lebar penuh, gambar utuh tanpa terpotong).
     """
     if os.path.exists(HEADER_IMAGE):
         with st.container(key="banner_mygpa"):
@@ -293,31 +293,50 @@ h1 + div, h2 + div, h3 + div {
     margin-top: 0.25rem;
 }
 
-/* Banner MyGPA: lebar penuh seperti banner lama (1600x400 / rasio 4:1),
-   tetap proporsional & konsisten di semua perangkat. */
+/* Banner MyGPA: tampil penuh selebar area konten (tanpa terpotong sama
+   sekali). Rasio asli gambar 16:9 dipertahankan (object-fit: contain) dan
+   bingkai ditarik melewati padding halaman agar banner lebih panjang. */
 .st-key-banner_mygpa {
-    width: 100%;
-    margin-left: auto;
-    margin-right: auto;
+    width: calc(100% + 4.4rem);
+    max-width: none;
+    margin-left: -2.2rem;
+    margin-right: -2.2rem;
 }
 .st-key-banner_mygpa [data-testid="stImage"],
 .st-key-banner_mygpa img {
-    width: 100%;
-    height: auto;
-    aspect-ratio: 4 / 1;
-    object-fit: cover;
-    object-position: center 42%;
-    border-radius: 14px;
-    border: 1px solid #d6e9ff;
-    box-shadow: 0 10px 24px -18px rgba(16, 42, 67, 0.55);
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    aspect-ratio: auto !important;
+    object-fit: contain !important;
+    object-position: center center;
+    display: block;
+    border-radius: 0;
+    border: 0;
+    box-shadow: none;
 }
 
-/* Responsif */
+/* Responsif: di mobile banner dibuat penuh selebar layar dan lebih besar
+   (tanpa padding samping), tinggi mengikuti rasio asli gambar sehingga
+   tidak ada bagian gambar yang terpotong. */
 @media (max-width: 640px) {
     .block-container, [data-testid="stMainBlockContainer"] {
         padding-left: 0.9rem;
         padding-right: 0.9rem;
         padding-top: 1.2rem;
+    }
+    .st-key-banner_mygpa {
+        width: calc(100% + 1.8rem);
+        max-width: none;
+        margin-left: -0.9rem;
+        margin-right: -0.9rem;
+    }
+    .st-key-banner_mygpa [data-testid="stImage"],
+    .st-key-banner_mygpa img {
+        width: 100% !important;
+        height: auto !important;
+        object-fit: contain !important;
     }
 }
 </style>"""
