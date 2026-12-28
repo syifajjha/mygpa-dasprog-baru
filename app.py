@@ -22,6 +22,7 @@ import streamlit as st
 
 import calc
 import db
+import excel_export
 import pdf_export
 
 # Pastikan modul calc terbaru dipakai (di Streamlit Cloud, modul yang sudah
@@ -565,13 +566,6 @@ def hal_profil() -> None:
         flash("sukses", "Profil berhasil disimpan.")
         st.rerun()
 
-    st.divider()
-    st.subheader("Ringkasan")
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Nama", profil["nama"] or "-")
-    k2.metric("Fakultas", profil.get("fakultas") or "-")
-    k3.metric("Program studi", profil["prodi"] or "-")
-    k4.metric("Target IPK", fmt(profil["target_ipk"]))
 
 
 # ===========================================================================
@@ -943,41 +937,43 @@ def hal_pengaturan() -> None:
 # ===========================================================================
 def hal_data() -> None:
     st.title("💾 Data")
-    st.caption("Cadangkan seluruh data MyGPA ke file JSON, atau pulihkan dari "
-               "file cadangan.")
+    st.caption("Unduh rekap akademik dalam format PDF atau Excel (.xlsx), "
+               "atau pulihkan data dari file cadangan JSON.")
     ekspor = db.ekspor_semua()
 
-    st.subheader("Unduh data (JSON) dan laporan PDF")
-    st.caption("File JSON berisi profil, pengaturan, semua semester & mata "
-               "kuliah, serta data nilai akhir. Laporan PDF merangkum semua "
-               "data akademik yang tersimpan.")
-    kolom_json, kolom_pdf = st.columns(2)
-    with kolom_json:
+    st.subheader("Unduh rekap (PDF & Excel)")
+    st.caption("File Excel berisi sheet Profil, Nilai, dan Rekap. File PDF "
+               "berisi rekap akademik lengkap yang tersimpan.")
+    # Data akademik diambil lewat db.py lalu disusun oleh excel_export dan
+    # pdf_export (tanpa query SQLite langsung di sini).
+    data_rekap = {
+        "profil": db.ambil_profil(),
+        "pengaturan": db.ambil_pengaturan(),
+        "semester": db.ambil_semua_data(),
+        "nilai_akhir": db.ambil_nilai_akhir(),
+    }
+    kolom_excel, kolom_pdf = st.columns(2)
+    with kolom_excel:
+        isi_excel = excel_export.build_excel_rekap(
+            data_rekap["profil"], data_rekap["pengaturan"],
+            data_rekap["semester"])
         st.download_button(
-            "⬇️ Unduh data JSON",
-            data=json.dumps(ekspor, ensure_ascii=False,
-                            indent=2).encode("utf-8"),
-            file_name="mygpa_data.json",
-            mime="application/json",
+            "⬇️ Unduh Excel (.xlsx)",
+            data=isi_excel,
+            file_name="rekap_mygpa.xlsx",
+            mime=("application/vnd.openxmlformats-officedocument."
+                  "spreadsheetml.sheet"),
             type="primary",
             width="stretch",
         )
     with kolom_pdf:
-        # Data akademik diambil lewat db.py lalu disusun menjadi PDF oleh
-        # pdf_export.build_laporan_pdf (tanpa query SQLite langsung di sini).
-        data_pdf = {
-            "profil": db.ambil_profil(),
-            "pengaturan": db.ambil_pengaturan(),
-            "semester": db.ambil_semua_data(),
-            "nilai_akhir": db.ambil_nilai_akhir(),
-        }
         isi_pdf = pdf_export.build_laporan_pdf(
-            data_pdf["profil"], data_pdf["pengaturan"],
-            data_pdf["semester"], data_pdf["nilai_akhir"])
+            data_rekap["profil"], data_rekap["pengaturan"],
+            data_rekap["semester"], data_rekap["nilai_akhir"])
         st.download_button(
-            "⬇️ Unduh laporan (PDF)",
+            "⬇️ Unduh PDF",
             data=isi_pdf,
-            file_name="mygpa_laporan.pdf",
+            file_name="rekap_mygpa.pdf",
             mime="application/pdf",
             width="stretch",
         )
@@ -2196,11 +2192,9 @@ halaman_aktif = st.navigation(
 )
 
 # Banner MyGPA tampil di bagian paling atas untuk SEMUA menu (termasuk
-# Beranda). Judul & subjudul aplikasi tetap ada di halaman selain Beranda.
+# Beranda). Judul khusus tiap halaman tampil dari fungsi halamannya masing-masing.
 tampilkan_header()
 if halaman_aktif.url_path != "":
-    st.title("🎓 MyGPA")
-    st.caption("Kalkulator IP & IPK — data tersimpan otomatis di SQLite.")
     latar_beranda = False
 else:
     # Di Beranda: pasang latar background_ums.jpg (bila file tersedia).

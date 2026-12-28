@@ -44,7 +44,7 @@ LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 LOGO_LEBAR_CM = 2.5          # lebar logo di halaman pertama
 TEKS_FOOTER = "Dibuat oleh MyGPA, bukan dokumen resmi UMS"
-JUDUL_LAPORAN = "Laporan Nilai MyGPA"
+JUDUL_LAPORAN = "Rekap Akademik My GPA"
 MARGIN_CM = 2                # margin A4 2 cm
 
 # Warna aksen tabel (biru cerah)
@@ -157,7 +157,7 @@ def _ada_data_nilai(semester: list[dict]) -> bool:
 
 
 def _teks_kosong(styles) -> Paragraph:
-    return Paragraph("Belum ada data nilai", styles["Normal"])
+    return Paragraph("Belum ada data", styles["Normal"])
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +224,7 @@ def _bagian_ringkasan(semester: list[dict], pengaturan: dict,
     ip_aktif = calc.ip_semester(aktif.get("mk", []), skala)["ip"]
 
     baris = [
-        ["IPK kumulatif", _angka(cum["ipk"], 2)],
+        ["IPK akhir", _angka(cum["ipk"], 2)],
         ["Total SKS yang sudah dinilai", _sks(cum["total_sks"])],
         ["SKS lulus", _sks(sks_lulus)],
         ["IP semester aktif", _angka(ip_aktif, 2)],
@@ -249,7 +249,7 @@ def _bagian_rekap(semester: list[dict], pengaturan: dict, styles) -> list:
     baris = [["Semester", "SKS", "IP Semester", "IPK Kumulatif"]]
     for r in rekap:
         baris.append([
-            _esc(str(r.get("nama", "-"))),
+            str(r.get("nama", "-")),
             _sks(r.get("sks")),
             _angka(r.get("ip"), 2),
             _angka(r.get("ipk"), 2),
@@ -283,10 +283,10 @@ def _bagian_rincian(semester: list[dict], styles) -> list:
             nilai = str(mk.get("nilai", "-") or "-").strip().upper()
             # Nilai "-" tetap ditampilkan tetapi tidak ikut dihitung di calc.
             baris.append([
-                _esc(str(kode)),
-                _esc(str(mk.get("nama", "") or "-")),
+                str(kode),
+                str(mk.get("nama", "") or "-"),
                 _sks(mk.get("sks")),
-                _esc(nilai if nilai else "-"),
+                nilai if nilai else "-",
             ])
         flow.append(_tabel(baris, [2.5 * cm, 9.5 * cm, 2 * cm, 3 * cm], styles))
         flow.append(Spacer(1, 0.25 * cm))
@@ -316,9 +316,9 @@ def _bagian_nilai_akhir(nilai_akhir: dict | None, pengaturan: dict,
         if hasil["bobot_ada"] > 0 or nilai_akhir_angka > 0 else "-"
     baris = [
         ["Mata kuliah", "Nilai akhir", "Indeks huruf"],
-        [_esc(nama_mk or "(tanpa nama)"),
+        [nama_mk or "(tanpa nama)",
          _angka(nilai_akhir_angka, 2),
-         _esc(str(indeks))],
+         str(indeks)],
     ]
     flow.append(_tabel(baris, [8.5 * cm, 4.5 * cm, 4 * cm], styles))
     flow.append(Spacer(1, 0.35 * cm))
@@ -335,7 +335,7 @@ def _bagian_dasar(pengaturan: dict, styles) -> list:
     urut = calc.huruf_terurut(skala)[::-1]  # A, AB, B, ..., E
     baris_skala = [["Huruf", "Skala bobot"]]
     for h in urut:
-        baris_skala.append([_esc(str(h)), _angka(skala[h], 1)])
+        baris_skala.append([str(h), _angka(skala[h], 1)])
     flow.append(Paragraph("Skala bobot nilai", styles["Heading3"]))
     flow.append(_tabel(baris_skala, [4 * cm, 4 * cm], styles))
     flow.append(Spacer(1, 0.25 * cm))
@@ -343,7 +343,7 @@ def _bagian_dasar(pengaturan: dict, styles) -> list:
     urut_a = calc.huruf_terurut(ambang)[::-1]
     baris_ambang = [["Huruf", "Ambang nilai minimal"]]
     for h in urut_a:
-        baris_ambang.append([_esc(str(h)), _sks(ambang[h])])
+        baris_ambang.append([str(h), _sks(ambang[h])])
     flow.append(Paragraph("Ambang nilai huruf", styles["Heading3"]))
     flow.append(_tabel(baris_ambang, [4 * cm, 5 * cm], styles))
     flow.append(Spacer(1, 0.25 * cm))
