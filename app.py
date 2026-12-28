@@ -135,6 +135,28 @@ hr {
 [data-testid="stSidebarUserContent"] {
     padding: 1.1rem 0.9rem 1.4rem;
 }
+/* Logo UMS di sidebar dinaikkan: rapat ke atas, jarak ke "Cari menu" tipis */
+[data-testid="stSidebarHeader"] {
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    margin-bottom: 0 !important;
+}
+[data-testid="stSidebarHeader"] [data-testid="stLogoSpacer"] {
+    height: 0 !important;
+    min-height: 0 !important;
+}
+[data-testid="stSidebarUserContent"] {
+    padding-top: 0.25rem !important;
+}
+/* Jarak logo UMS ke kotak "Cari menu" dirapatkan */
+[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] img {
+    display: block;
+    margin-bottom: 0 !important;
+}
+[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] > div:first-child {
+    margin-bottom: 0.15rem !important;
+}
 /* Kotak pencarian menu */
 [data-testid="stSidebar"] [data-baseweb="input"] > div {
     border-radius: 12px;
