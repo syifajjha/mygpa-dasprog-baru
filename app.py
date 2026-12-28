@@ -287,11 +287,10 @@ h1 + div, h2 + div, h3 + div {
     margin-top: 0.25rem;
 }
 
-/* Banner MyGPA: ukuran sedang & konsisten di semua perangkat.
-   Lebar dibatasi 480px (mengecil otomatis di layar sempit), rasio 16:9
-   menjaga bentuk asli gambar 1600x900. */
+/* Banner MyGPA: lebar penuh seperti banner lama (1600x400 / rasio 4:1),
+   tetap proporsional & konsisten di semua perangkat. */
 .st-key-banner_mygpa {
-    width: min(480px, 100%);
+    width: 100%;
     margin-left: auto;
     margin-right: auto;
 }
@@ -299,8 +298,9 @@ h1 + div, h2 + div, h3 + div {
 .st-key-banner_mygpa img {
     width: 100%;
     height: auto;
-    aspect-ratio: 16 / 9;
+    aspect-ratio: 4 / 1;
     object-fit: cover;
+    object-position: center 42%;
     border-radius: 14px;
     border: 1px solid #d6e9ff;
     box-shadow: 0 10px 24px -18px rgba(16, 42, 67, 0.55);
