@@ -1,5 +1,6 @@
 """
 calc.py — Fungsi perhitungan murni untuk aplikasi MyGPA.
+(Daftar fakultas & prodi UMS ada di bagian 16.)
 
 File ini sengaja TIDAK memakai Streamlit maupun SQLite supaya mudah diuji
 dengan pytest. Semua rumus akademik ada di sini:
