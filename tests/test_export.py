@@ -246,20 +246,55 @@ def test_app_tidak_menampilkan_header_dihapus():
         assert not at.exception
 
 
-def test_app_data_hanya_dua_tombol_unduh():
-    """Halaman Data hanya punya tombol unduh PDF & Excel, fitur lama tetap ada."""
-    import tempfile
+def _jalankan_halaman_data(db_path):
+    """Buka app lalu berpindah ke menu Data."""
     from pathlib import Path as _Path
-    db_path = os.path.join(tempfile.mkdtemp(), "uji2.db")
     os.environ["MYGPA_DB"] = db_path
     if "db" in sys.modules:
         sys.modules["db"].DB_PATH = _Path(db_path)
     from streamlit.testing.v1 import AppTest
 
-    at = AppTest.from_file(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py"), default_timeout=30)
+    app_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "app.py")
+    at = AppTest.from_file(app_path, default_timeout=30)
     at.run()
     at.sidebar.button(key="nav_data").click().run()
-    assert not at.exception
+    assert not at.exception, at.exception
+    return at
+
+
+def _gabung_teks_halaman(at):
+    potongan = []
+    for jenis in ("title", "header", "subheader", "markdown", "caption",
+                  "info", "warning", "success", "text"):
+        try:
+            for e in at.get(jenis):
+                nilai = str(getattr(e, "value", ""))
+                # Lewati blok CSS (memang berisi kurung kurawal) agar
+                # pemeriksaan "tanpa JSON" hanya menilai teks yang terlihat.
+                if nilai.lstrip().startswith("<style>"):
+                    continue
+                potongan.append(nilai)
+        except Exception:
+            pass
+    return "\n".join(potongan)
+
+
+def test_app_data_kosong_tanpa_json_dan_fitur_lama():
+    """Data kosong: halaman Data tidak error, tanpa tampilan JSON."""
+    import tempfile
+    at = _jalankan_halaman_data(
+        os.path.join(tempfile.mkdtemp(), "data_kosong.db"))
+
+    # Pengantar baru, tanpa kalimat tentang file cadangan JSON.
+    caption = [c.value for c in at.caption]
+    assert any(c == "Unduh rekap akademikmu dalam format PDF atau Excel."
+               for c in caption)
+    assert all("cadangan JSON" not in c and "pulihkan" not in c
+               for c in caption)
+
+    # Hanya dua tombol unduh PDF & Excel.
     unduhan = at.get("download_button")
     label = [d.proto.label for d in unduhan]
     assert len(label) == 2
@@ -267,10 +302,105 @@ def test_app_data_hanya_dua_tombol_unduh():
     assert any("PDF" in x for x in label)
     assert all("JSON" not in x and "CSV" not in x for x in label)
 
-    # Fitur impor/pulihkan & reset tetap ada.
-    assert any("Impor data (JSON)" in s.value for s in at.subheader)
+    # Tidak ada elemen JSON, uploader JSON, atau bagian impor.
+    assert len(at.get("json")) == 0
+    assert len(at.get("file_uploader")) == 0
+    assert len(at.get("code")) == 0
+    teks = _gabung_teks_halaman(at)
+    for terlarang in ("Impor data", "impor_json", "mygpa_data.json",
+                      '"aplikasi"', '"versi"', "Cadangkan seluruh data"):
+        assert terlarang not in teks
+    assert "{" not in teks
+
+    # Expander tetap sama judulnya, berisi tampilan awam.
+    assert any(e.label == "Lihat isi data saya" for e in at.expander)
+    markdown = "\n".join(str(m.value) for m in at.markdown)
+    assert "Nama:" in markdown and "Belum diisi" in markdown
+    assert "Fakultas:" in markdown and "Program Studi:" in markdown
+    assert "Target IPK:" in markdown
+
+    # Tiga metrik ringkasan akademik.
+    metrik = {m.label: m.value for m in at.metric}
+    assert set(metrik) == {"IPK", "Total SKS", "Jumlah semester"}
+    assert metrik["IPK"] == "-"
+    assert metrik["Total SKS"] == "0"
+
+    # Pesan ramah data kosong.
+    assert any("Belum ada data nilai. Mulai dari menu IP Semester."
+               in i.value for i in at.info)
+
+    # Tabel skala nilai dua kolom (Nilai, Bobot).
+    skala_tabel = [d.value for d in at.dataframe]
+    assert any(list(df.columns) == ["Nilai", "Bobot"]
+               and len(df) == 7 for df in skala_tabel)
+    assert "Pembulatan angka:" in markdown and "Batas SKS" in markdown
+
+    # Fitur reset data tetap ada.
     assert any("Kosongkan data" in s.value for s in at.subheader)
     assert any("Reset semua data" in b.label for b in at.button)
-    # Tombol lama JSON sudah tidak ada.
-    assert not any("JSON" in b.label and "Unduh" in b.label
-                   for b in at.button)
+
+
+def test_app_data_terisi_tanpa_json():
+    """Data terisi: tabel per semester, metrik, dan pengaturan tampil benar."""
+    import tempfile
+    db_path = os.path.join(tempfile.mkdtemp(), "data_isi.db")
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    import db
+
+    os.environ["MYGPA_DB"] = db_path
+    if "db" in sys.modules:
+        from pathlib import Path
+        sys.modules["db"].DB_PATH = Path(db_path)
+    db.siapkan_database(db_path)
+    db.siapkan_tabel_studi(db_path)
+    db.siapkan_tabel_rencana(db_path)
+    db.siapkan_tabel_batas_sks(db_path)
+    db.siapkan_kolom_target(db_path)
+    db.siapkan_kolom_syarat_lulus(db_path)
+    db.siapkan_tabel_checklist(db_path)
+    db.siapkan_tabel_tugas_akhir(db_path)
+    db.simpan_profil("Budi", "S1 - Teknik Informatika", 3.5,
+                     fakultas="Fakultas Komunikasi dan Informatika",
+                     db_path=db_path)
+    sid = db.ambil_semester(db_path)[0]["id"]
+    db.tambah_mata_kuliah(sid, "Algoritma", 3, "A", db_path=db_path)
+    db.tambah_mata_kuliah(sid, "Matematika", 2, "B", db_path=db_path)
+
+    at = _jalankan_halaman_data(db_path)
+
+    assert len(at.get("json")) == 0
+    assert len(at.get("file_uploader")) == 0
+    teks = _gabung_teks_halaman(at)
+    assert "{" not in teks and "\"aplikasi\"" not in teks
+
+    metrik = {m.label: m.value for m in at.metric}
+    assert metrik["IPK"] == "3.60"
+    assert metrik["Total SKS"] == "5"
+    assert metrik["Jumlah semester"] == "1"
+
+    markdown = "\n".join(str(m.value) for m in at.markdown)
+    assert "Budi" in markdown
+    assert "Fakultas Komunikasi dan Informatika" in markdown
+    assert "S1 - Teknik Informatika" in markdown
+    assert "3.50" in markdown
+    assert "Belum diisi" not in markdown
+
+    # Expander semester dengan IP semester di judul dan tabel mata kuliah.
+    assert any(e.label == "Semester 1 — IP Semester: 3.60"
+               for e in at.expander)
+    tabel = [d.value for d in at.dataframe]
+    mk_tabel = [df for df in tabel if list(df.columns) == [
+        "Mata Kuliah", "SKS", "Nilai"]]
+    assert len(mk_tabel) == 1
+    assert list(mk_tabel[0]["Mata Kuliah"]) == ["Algoritma", "Matematika"]
+    assert list(mk_tabel[0]["SKS"]) == [3, 2]
+    assert list(mk_tabel[0]["Nilai"]) == ["A", "B"]
+
+    # Pengaturan: skala dua kolom & batas berlabel bahasa awam.
+    assert any(list(df.columns) == ["Nilai", "Bobot"] for df in tabel)
+    assert "Pembulatan angka:" in markdown
+    assert "Batas SKS maksimum per semester:" in markdown
+    for kunci_teknis in ("aplikasi", "versi", "skala_json", "ambang_json"):
+        assert kunci_teknis not in teks
+        assert kunci_teknis not in markdown

@@ -13,7 +13,6 @@ Jalankan: streamlit run app.py
 
 from __future__ import annotations
 
-import json
 import os
 
 import altair as alt
@@ -933,13 +932,80 @@ def hal_pengaturan() -> None:
 
 
 # ===========================================================================
-# HALAMAN: DATA (UNDUH / IMPOR JSON)
+# HALAMAN: DATA (UNDUH REKAP & RESET)
 # ===========================================================================
+def _tampilkan_isi_data() -> None:
+    """Menampilkan isi data tersimpan dalam bahasa yang mudah dipahami."""
+    profil = db.ambil_profil()
+    pengaturan = db.ambil_pengaturan()
+    skala = pengaturan["skala"]
+    desimal = excel_export.desimal_pembulatan(pengaturan)
+    data_semester = db.ambil_semua_data()
+
+    st.markdown("**Profil**")
+    def _isi(teks) -> str:
+        teks = str(teks or "").strip()
+        return teks if teks else "Belum diisi"
+
+    target_ipk = profil.get("target_ipk")
+    target_teks = ("Belum diisi"
+                   if target_ipk in (None, "") or float(target_ipk or 0) <= 0
+                   else fmt(target_ipk, desimal))
+    st.markdown(
+        f"- **Nama:** {_isi(profil.get('nama'))}\n"
+        f"- **Fakultas:** {_isi(profil.get('fakultas'))}\n"
+        f"- **Program Studi:** {_isi(profil.get('prodi'))}\n"
+        f"- **Target IPK:** {target_teks}")
+
+    st.markdown("**Ringkasan akademik**")
+    cum = calc.ipk_kumulatif(data_semester, skala)
+    k1, k2, k3 = st.columns(3)
+    k1.metric("IPK", fmt(cum["ipk"], desimal))
+    k2.metric("Total SKS", f"{cum['total_sks']:g}")
+    k3.metric("Jumlah semester", len(data_semester))
+
+    st.markdown("**Nilai per semester**")
+    ada_mk = any(sem.get("mk") for sem in data_semester)
+    if not data_semester or not ada_mk:
+        st.info("Belum ada data nilai. Mulai dari menu IP Semester.")
+    else:
+        rekap = {r["nama"]: r for r in calc.rekap_semester(data_semester,
+                                                           skala)}
+        for i_sem, sem in enumerate(data_semester, start=1):
+            nama_sem = str(sem.get("nama") or f"Semester {i_sem}")
+            r = rekap.get(nama_sem, {})
+            ip_teks = fmt(r.get("ip"), desimal)
+            with st.expander(f"{nama_sem} — IP Semester: {ip_teks}",
+                             expanded=False):
+                mk_list = sem.get("mk", []) or []
+                if not mk_list:
+                    st.caption("Belum ada mata kuliah di semester ini.")
+                    continue
+                df_sem = pd.DataFrame([{
+                    "Mata Kuliah": mk.get("nama", "") or "-",
+                    "SKS": mk.get("sks", 0),
+                    "Nilai": mk.get("nilai", "-") or "-",
+                } for mk in mk_list])
+                st.dataframe(df_sem, hide_index=True, width="stretch")
+
+    st.markdown("**Pengaturan**")
+    st.caption("Skala nilai")
+    df_skala = pd.DataFrame([
+        {"Nilai": huruf, "Bobot": float(skala[huruf])}
+        for huruf in calc.huruf_terurut(skala)[::-1]
+    ], columns=["Nilai", "Bobot"])
+    st.dataframe(df_skala, hide_index=True, width="stretch")
+
+    batas = db.ambil_batas_beban()
+    st.markdown(
+        f"- **Pembulatan angka:** {desimal} angka di belakang koma\n"
+        f"- **Batas SKS maksimum per semester:** {batas['batas_maks']:g} SKS\n"
+        f"- **Batas SKS normal per semester:** {batas['batas_normal']:g} SKS")
+
+
 def hal_data() -> None:
     st.title("💾 Data")
-    st.caption("Unduh rekap akademik dalam format PDF atau Excel (.xlsx), "
-               "atau pulihkan data dari file cadangan JSON.")
-    ekspor = db.ekspor_semua()
+    st.caption("Unduh rekap akademikmu dalam format PDF atau Excel.")
 
     st.subheader("Unduh rekap (PDF & Excel)")
     st.caption("File Excel berisi sheet Profil, Nilai, dan Rekap. File PDF "
@@ -977,28 +1043,8 @@ def hal_data() -> None:
             mime="application/pdf",
             width="stretch",
         )
-    with st.expander("Lihat isi data saat ini"):
-        st.json(ekspor)
-
-    st.subheader("Impor data (JSON)")
-    st.caption("Impor akan MENGGANTI seluruh data yang ada dengan isi file.")
-    berkas = st.file_uploader("Pilih file JSON", type=["json"],
-                              key="impor_json")
-    if berkas is not None:
-        try:
-            isi = json.loads(berkas.read().decode("utf-8"))
-        except (ValueError, UnicodeDecodeError) as exc:
-            st.error(f"File tidak bisa dibaca sebagai JSON: {exc}")
-        else:
-            if st.button("⬆️ Impor dan ganti semua data"):
-                try:
-                    db.impor_semua(isi)
-                except ValueError as exc:
-                    st.error(f"Impor gagal: {exc}")
-                else:
-                    bersihkan_cache()
-                    flash("sukses", "Data berhasil diimpor.")
-                    st.rerun()
+    with st.expander("Lihat isi data saya"):
+        _tampilkan_isi_data()
 
     st.divider()
     st.subheader("Kosongkan data")
