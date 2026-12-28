@@ -67,9 +67,20 @@ def tampilkan_header() -> None:
     """Menampilkan gambar banner di bagian paling atas halaman.
 
     Banner dibungkus container ber-key ``banner_mygpa`` supaya ukurannya
-    bisa diatur lewat CSS (lebar penuh, gambar utuh tanpa terpotong).
+    bisa diatur lewat CSS (pita lebar/memanjang, gambar utuh tanpa terpotong).
+    Latar lembut kiri-kanan memakai gambar yang sama lewat data URI.
     """
     if os.path.exists(HEADER_IMAGE):
+        import base64
+        import mimetypes
+        mime = mimetypes.guess_type(HEADER_IMAGE)[0] or "image/jpeg"
+        with open(HEADER_IMAGE, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+        st.markdown(
+            f"<style>.st-key-banner_mygpa {{ "
+            f"background-image: url('data:{mime};base64,{b64}'); "
+            f"position: relative; }}</style>",
+            unsafe_allow_html=True)
         with st.container(key="banner_mygpa"):
             st.image(HEADER_IMAGE, width="stretch")
 
@@ -293,21 +304,83 @@ h1 + div, h2 + div, h3 + div {
     margin-top: 0.25rem;
 }
 
-/* Banner MyGPA: tampil penuh selebar area konten (tanpa terpotong sama
-   sekali). Rasio asli gambar 16:9 dipertahankan (object-fit: contain) dan
-   bingkai ditarik melewati padding halaman agar banner lebih panjang. */
+/* Banner MyGPA: memanjang (pita lebar) tetapi tinggi lebih ringkas dan
+   gambar asli TIDAK dipotong sama sekali. Gambar utuh di tengah
+   (object-fit: contain); sisi kiri-kanan diisi latar lembut dari gambar
+   yang sama yang ditutup gradasi biru agar tidak ada teks/objek kembar. */
 .st-key-banner_mygpa {
     width: calc(100% + 4.4rem);
     max-width: none;
     margin-left: -2.2rem;
     margin-right: -2.2rem;
+    aspect-ratio: 2.7 / 1;
+    overflow: hidden;
+    border-radius: 14px;
+    border: 1px solid #d6e9ff;
+    box-shadow: 0 10px 24px -18px rgba(16, 42, 67, 0.55);
+    background-color: #1448a0;
+    background-size: cover;
+    background-position: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
 }
-.st-key-banner_mygpa [data-testid="stImage"],
+.st-key-banner_mygpa > div,
+.st-key-banner_mygpa [data-testid="stElementContainer"],
+.st-key-banner_mygpa [data-testid="stFullScreenFrame"],
+.st-key-banner_mygpa [data-testid="stFullScreenFrame"] > div {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: 100% !important;
+    max-height: 100% !important;
+    margin: 0 !important;
+}
+.st-key-banner_mygpa [data-testid="stElementToolbar"] {
+    display: none !important;
+}
+.st-key-banner_mygpa::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: inherit;
+    background-size: cover;
+    background-position: center;
+    filter: blur(38px);
+    transform: scale(1.35);
+    opacity: 0.85;
+    z-index: 0;
+    pointer-events: none;
+}
+.st-key-banner_mygpa::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: linear-gradient(90deg,
+        #1448a0 0%, #1448a0cc 12%, #1448a055 26%,
+        transparent 38%, transparent 62%,
+        #1448a055 74%, #1448a0cc 88%, #1448a0 100%);
+}
+.st-key-banner_mygpa [data-testid="stImage"] {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+}
 .st-key-banner_mygpa img {
     width: 100% !important;
     max-width: 100% !important;
-    height: auto !important;
-    max-height: none !important;
+    height: 100% !important;
+    max-height: 100% !important;
     aspect-ratio: auto !important;
     object-fit: contain !important;
     object-position: center center;
@@ -315,11 +388,12 @@ h1 + div, h2 + div, h3 + div {
     border-radius: 0;
     border: 0;
     box-shadow: none;
+    position: absolute !important;
+    inset: 0 !important;
 }
 
-/* Responsif: di mobile banner dibuat penuh selebar layar dan lebih besar
-   (tanpa padding samping), tinggi mengikuti rasio asli gambar sehingga
-   tidak ada bagian gambar yang terpotong. */
+/* Responsif: di mobile banner tetap penuh selebar layar dan memanjang,
+   tinggi lebih ringkas, gambar tetap utuh tanpa terpotong. */
 @media (max-width: 640px) {
     .block-container, [data-testid="stMainBlockContainer"] {
         padding-left: 0.9rem;
@@ -331,11 +405,12 @@ h1 + div, h2 + div, h3 + div {
         max-width: none;
         margin-left: -0.9rem;
         margin-right: -0.9rem;
+        aspect-ratio: 2.4 / 1;
+        border-radius: 12px;
     }
     .st-key-banner_mygpa [data-testid="stImage"],
     .st-key-banner_mygpa img {
-        width: 100% !important;
-        height: auto !important;
+        height: 100% !important;
         object-fit: contain !important;
     }
 }
