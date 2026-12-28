@@ -272,6 +272,32 @@ h1 + div, h2 + div, h3 + div {
 
 st.markdown(TEMA_CERAH_CSS, unsafe_allow_html=True)
 
+# Lokasi gambar aset (dihitung dari folder app.py agar tetap benar saat
+# dijalankan dari folder lain).
+BASE_DIR_APP = os.path.dirname(os.path.abspath(__file__))
+SIDEBAR_LOGO_UMS = os.path.join(BASE_DIR_APP, "assets", "logo_ums.webp")
+BACKGROUND_UMS = os.path.join(BASE_DIR_APP, "assets", "background_ums.jpg")
+
+
+def latar_beranda_css(path_gambar: str) -> str:
+    """CSS latar Beranda dari file gambar (data URI agar aman di Streamlit)."""
+    import base64
+    import mimetypes
+    mime = mimetypes.guess_type(path_gambar)[0] or "image/jpeg"
+    with open(path_gambar, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode("ascii")
+    return f"""<style>
+/* Latar khusus halaman Beranda (foto Gedung Edutorium UMS).
+   CSS ini hanya disisipkan saat halaman Beranda aktif, sehingga halaman
+   lain tetap memakai latar tema cerah seperti semula. */
+.stApp {{
+    background:
+        linear-gradient(rgba(247, 251, 255, 0.78), rgba(234, 246, 255, 0.82)),
+        url("data:{mime};base64,{b64}") center top / cover no-repeat fixed !important;
+}}
+</style>"""
+
+
 # ---------------------------------------------------------------------------
 # HELPER TAMPILAN
 # ---------------------------------------------------------------------------
@@ -2053,6 +2079,10 @@ HALAMAN = {
     for judul, fungsi in grup
 }
 
+# Logo UMS di sidebar, tepat di atas kotak "Cari menu".
+if os.path.exists(SIDEBAR_LOGO_UMS):
+    st.sidebar.image(SIDEBAR_LOGO_UMS, width="stretch")
+
 # Kotak pencarian menu di bagian atas sidebar.
 cari_menu = st.sidebar.text_input(
     "Cari menu", placeholder="Ketik nama menu…", key="cari_menu")
@@ -2089,6 +2119,12 @@ if halaman_aktif.url_path != "":
     tampilkan_header()
     st.title("🎓 MyGPA")
     st.caption("Kalkulator IP & IPK — data tersimpan otomatis di SQLite.")
+    latar_beranda = False
+else:
+    # Di Beranda: pasang latar background_ums.jpg (bila file tersedia).
+    latar_beranda = os.path.exists(BACKGROUND_UMS)
+    if latar_beranda:
+        st.markdown(latar_beranda_css(BACKGROUND_UMS), unsafe_allow_html=True)
 pesan_flash()
 
 halaman_aktif.run()
