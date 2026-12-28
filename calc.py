@@ -1756,3 +1756,122 @@ def cek_bahasa_skor(skor: float | None, minimum: float | None,
         cukup = False
     return {"status": "Sudah" if (cukup and bool(sertifikat_ada)) else "Belum",
             "skor": skor, "minimum": minimum, "skor_cukup": cukup}
+
+
+# ---------------------------------------------------------------------------
+# 15) SARAN SINGKAT UNTUK HALAMAN BERANDA
+# ---------------------------------------------------------------------------
+def saran_beranda(daftar_semester: list[dict], skala: dict | None = None,
+                  target_ipk: float | None = None,
+                  batas_sks: float | None = None) -> dict:
+    """Membuat satu saran otomatis untuk halaman Beranda.
+
+    Aturan:
+    - Bila beban SKS semester aktif melebihi ``batas_sks`` -> peringatan.
+    - Bila IPK di bawah ``target_ipk`` -> sarankan Skenario Semester Depan.
+    - Bila keduanya terjadi -> pesan memuat keduanya.
+    """
+    skala = skala or SKALA_DEFAULT
+    daftar = list(daftar_semester or [])
+    cum = ipk_kumulatif(daftar, skala)
+    ipk = cum["ipk"]
+
+    aktif = semester_aktif_dari(daftar)
+    mk_aktif = aktif.get("mk", []) or []
+    beban = sum(sks_valid(mk.get("sks")) for mk in mk_aktif)
+
+    try:
+        batas = (float(batas_sks) if batas_sks is not None
+                 else float(BATAS_SKS_SEMESTER_DEFAULT))
+    except (TypeError, ValueError):
+        batas = float(BATAS_SKS_SEMESTER_DEFAULT)
+    if batas <= 0:
+        batas = float(BATAS_SKS_SEMESTER_DEFAULT)
+
+    try:
+        target = float(target_ipk) if target_ipk is not None else None
+    except (TypeError, ValueError):
+        target = None
+    if target is not None and target <= 0:
+        target = None
+
+    beban_lebih = beban > batas
+    kurang_target = (ipk is not None and target is not None
+                     and ipk < target - 0.005)
+    kurang_poin = (target - ipk) if kurang_target else None
+
+    if ipk is None:
+        if beban_lebih:
+            pesan = (f"Beban {beban:g} SKS semester aktif melebihi batas "
+                     f"{batas:g} SKS di Pengaturan. Pertimbangkan mengurangi "
+                     "SKS atau sesuaikan batas di Pengaturan.")
+            return {
+                "jenis": "peringatan", "judul": "Peringatan beban SKS",
+                "pesan": pesan, "halaman": "pengaturan",
+                "beban_lebih": True, "ipk_di_bawah_target": False,
+                "beban_sks": beban, "batas_sks": batas,
+                "ipk": None, "target_ipk": target,
+            }
+        return {
+            "jenis": "info", "judul": "Belum ada nilai",
+            "pesan": ("Belum ada nilai yang bisa disarankan. Isi nilai mata "
+                      "kuliah di menu IP Semester agar saran muncul."),
+            "halaman": None, "beban_lebih": False,
+            "ipk_di_bawah_target": False, "beban_sks": beban,
+            "batas_sks": batas, "ipk": None, "target_ipk": target,
+        }
+
+    if beban_lebih and kurang_target:
+        pesan = (
+            f"Beban {beban:g} SKS semester aktif melebihi batas {batas:g} SKS "
+            f"di Pengaturan. IPK {ipk:.2f} juga masih {kurang_poin:.2f} di "
+            f"bawah target {target:.2f}; buka Skenario Semester Depan untuk "
+            "melihat cara mencapainya."
+        )
+        return {
+            "jenis": "peringatan", "judul": "Peringatan beban SKS",
+            "pesan": pesan, "halaman": "skenario",
+            "beban_lebih": True, "ipk_di_bawah_target": True,
+            "beban_sks": beban, "batas_sks": batas,
+            "ipk": ipk, "target_ipk": target,
+        }
+    if beban_lebih:
+        pesan = (
+            f"Beban {beban:g} SKS semester aktif melebihi batas {batas:g} SKS "
+            "di Pengaturan. Pertimbangkan mengurangi SKS atau sesuaikan batas "
+            "di Pengaturan."
+        )
+        return {
+            "jenis": "peringatan", "judul": "Peringatan beban SKS",
+            "pesan": pesan, "halaman": "pengaturan",
+            "beban_lebih": True, "ipk_di_bawah_target": False,
+            "beban_sks": beban, "batas_sks": batas,
+            "ipk": ipk, "target_ipk": target,
+        }
+    if kurang_target:
+        pesan = (
+            f"IPK {ipk:.2f} masih {kurang_poin:.2f} di bawah target "
+            f"{target:.2f} dari Profil. Buka Skenario Semester Depan untuk "
+            "melihat target IP semester depan."
+        )
+        return {
+            "jenis": "saran", "judul": "Saran untuk target IPK",
+            "pesan": pesan, "halaman": "skenario",
+            "beban_lebih": False, "ipk_di_bawah_target": True,
+            "beban_sks": beban, "batas_sks": batas,
+            "ipk": ipk, "target_ipk": target,
+        }
+
+    if target is not None:
+        pesan = (f"IPK {ipk:.2f} sudah memenuhi target {target:.2f} dari "
+                 f"Profil. Beban {beban:g} SKS semester aktif masih dalam "
+                 f"batas {batas:g} SKS.")
+    else:
+        pesan = (f"Beban {beban:g} SKS semester aktif masih dalam batas "
+                 f"{batas:g} SKS.")
+    return {
+        "jenis": "info", "judul": "Kondisi aman", "pesan": pesan,
+        "halaman": None, "beban_lebih": False,
+        "ipk_di_bawah_target": False, "beban_sks": beban,
+        "batas_sks": batas, "ipk": ipk, "target_ipk": target,
+    }

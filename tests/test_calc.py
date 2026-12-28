@@ -1151,3 +1151,80 @@ def test_cek_skpi_dan_bahasa():
     assert calc.cek_bahasa_skor(550, 500, True)["status"] == "Sudah"
     assert calc.cek_bahasa_skor(450, 500, True)["status"] == "Belum"
     assert calc.cek_bahasa_skor(550, 500, False)["status"] == "Belum"
+
+
+# ---------------------------------------------------------------------------
+# 16) SARAN BERANDA
+# ---------------------------------------------------------------------------
+def test_saran_beranda_tanpa_data():
+    """Tanpa nilai: saran meminta mengisi IP Semester, bukan Skenario."""
+    hasil = calc.saran_beranda([{"nama": "S1", "mk": []}], SKALA, 3.5, 24)
+    assert hasil["jenis"] == "info"
+    assert hasil["halaman"] is None
+    assert "IP Semester" in hasil["pesan"]
+
+
+def test_saran_beranda_ipk_di_bawah_target_ke_skenario():
+    """IPK di bawah target -> sarankan halaman skenario semester depan."""
+    data = [{"nama": "S1", "mk": [
+        {"nama": "Algoritma", "sks": 3, "nilai": "B"},  # 3.0
+    ]}]
+    hasil = calc.saran_beranda(data, SKALA, 3.5, 24)
+    assert hasil["ipk_di_bawah_target"] is True
+    assert hasil["beban_lebih"] is False
+    assert hasil["halaman"] == "skenario"
+    assert "Skenario Semester Depan" in hasil["pesan"]
+    assert hasil["ipk"] == pytest.approx(3.0)
+
+
+def test_saran_beranda_beban_melebihi_batas_peringatan():
+    """Beban SKS semester aktif > batas -> peringatan."""
+    data = [{"nama": "S1", "mk": [
+        {"nama": "A", "sks": 15, "nilai": "A"},
+        {"nama": "B", "sks": 12, "nilai": "A"},
+    ]}]
+    hasil = calc.saran_beranda(data, SKALA, 3.5, 24)
+    assert hasil["jenis"] == "peringatan"
+    assert hasil["beban_lebih"] is True
+    assert hasil["beban_sks"] == 27
+    assert hasil["batas_sks"] == 24
+    assert "melebihi batas" in hasil["pesan"]
+    assert hasil["halaman"] == "pengaturan"
+
+
+def test_saran_beranda_beban_lebih_dan_kurang_target():
+    """Beban lebih + IPK di bawah target -> peringatan memuat keduanya."""
+    data = [{"nama": "S1", "mk": [
+        {"nama": "A", "sks": 15, "nilai": "C"},
+        {"nama": "B", "sks": 12, "nilai": "C"},
+    ]}]
+    hasil = calc.saran_beranda(data, SKALA, 3.5, 24)
+    assert hasil["jenis"] == "peringatan"
+    assert hasil["beban_lebih"] is True
+    assert hasil["ipk_di_bawah_target"] is True
+    assert "melebihi batas" in hasil["pesan"]
+    assert "bawah target" in hasil["pesan"]
+
+
+def test_saran_beranda_aman_saat_target_tercapai():
+    """IPK >= target dan beban <= batas -> info aman tanpa tautan."""
+    data = [{"nama": "S1", "mk": [
+        {"nama": "A", "sks": 3, "nilai": "A"},
+    ]}]
+    hasil = calc.saran_beranda(data, SKALA, 3.5, 24)
+    assert hasil["jenis"] == "info"
+    assert hasil["halaman"] is None
+    assert hasil["ipk_di_bawah_target"] is False
+    assert hasil["beban_lebih"] is False
+
+
+def test_saran_beranda_batas_kustom_dan_semester_aktif():
+    """Hanya semester terakhir (aktif) yang dihitung bebannya; batas dari argumen."""
+    data = [
+        {"nama": "S1", "mk": [{"nama": "A", "sks": 22, "nilai": "A"}]},
+        {"nama": "S2", "mk": [{"nama": "B", "sks": 10, "nilai": "A"}]},
+    ]
+    hasil = calc.saran_beranda(data, SKALA, 3.5, 8)
+    assert hasil["beban_sks"] == 10
+    assert hasil["beban_lebih"] is True
+    assert hasil["jenis"] == "peringatan"
