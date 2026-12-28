@@ -24,6 +24,12 @@ import calc
 import db
 import pdf_export
 
+# Pastikan modul calc terbaru dipakai (di Streamlit Cloud, modul yang sudah
+# ter-cache kadang belum memuat fungsi baru setelah redeploy).
+if not hasattr(calc, "daftar_fakultas"):
+    import importlib
+    calc = importlib.reload(calc)
+
 # ---------------------------------------------------------------------------
 # KONFIGURASI HALAMAN & DATABASE
 # ---------------------------------------------------------------------------
