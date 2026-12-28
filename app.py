@@ -58,9 +58,14 @@ HEADER_IMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 
 def tampilkan_header() -> None:
-    """Menampilkan gambar banner di bagian paling atas halaman."""
+    """Menampilkan gambar banner di bagian paling atas halaman.
+
+    Banner dibungkus container ber-key ``banner_mygpa`` supaya ukurannya
+    bisa diatur lewat CSS (sedang & konsisten di berbagai perangkat).
+    """
     if os.path.exists(HEADER_IMAGE):
-        st.image(HEADER_IMAGE, width="stretch")
+        with st.container(key="banner_mygpa"):
+            st.image(HEADER_IMAGE, width="stretch")
 
 # ---------------------------------------------------------------------------
 # TEMA WARNA CERAH & PENGATURAN JARAK (CSS)
@@ -280,6 +285,25 @@ hr {
 }
 h1 + div, h2 + div, h3 + div {
     margin-top: 0.25rem;
+}
+
+/* Banner MyGPA: ukuran sedang & konsisten di semua perangkat.
+   Lebar dibatasi 480px (mengecil otomatis di layar sempit), rasio 16:9
+   menjaga bentuk asli gambar 1600x900. */
+.st-key-banner_mygpa {
+    width: min(480px, 100%);
+    margin-left: auto;
+    margin-right: auto;
+}
+.st-key-banner_mygpa [data-testid="stImage"],
+.st-key-banner_mygpa img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 14px;
+    border: 1px solid #d6e9ff;
+    box-shadow: 0 10px 24px -18px rgba(16, 42, 67, 0.55);
 }
 
 /* Responsif */
