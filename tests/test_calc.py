@@ -1228,3 +1228,27 @@ def test_saran_beranda_batas_kustom_dan_semester_aktif():
     assert hasil["beban_sks"] == 10
     assert hasil["beban_lebih"] is True
     assert hasil["jenis"] == "peringatan"
+
+
+# ---------------------------------------------------------------------------
+# 17) DAFTAR FAKULTAS & PROGRAM STUDI UMS
+# ---------------------------------------------------------------------------
+def test_daftar_fakultas_dan_prodi():
+    """Daftar fakultas UMS dan prodi per fakultas dapat dibaca lewat calc."""
+    fakultas = calc.daftar_fakultas()
+    assert len(fakultas) == 12
+    assert "Fakultas Komunikasi dan Informatika" in fakultas
+    prodi_fki = calc.daftar_prodi("Fakultas Komunikasi dan Informatika")
+    assert "S1 - Teknik Informatika" in prodi_fki
+    assert "S1 - Sistem Informasi" in prodi_fki
+    assert calc.daftar_prodi("Fakultas Tidak Ada") == []
+
+
+def test_fakultas_dari_prodi():
+    """Prodi bisa dicari fakultasnya; prodi tak dikenal -> ''."""
+    assert calc.fakultas_dari_prodi("S1 - Teknik Informatika") == (
+        "Fakultas Komunikasi dan Informatika")
+    assert calc.fakultas_dari_prodi("S1 - Akuntansi") == (
+        "Fakultas Ekonomi dan Bisnis")
+    assert calc.fakultas_dari_prodi("") == ""
+    assert calc.fakultas_dari_prodi("Prodi Karangan") == ""

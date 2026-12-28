@@ -50,7 +50,8 @@ def siapkan_database(db_path: str | os.PathLike | None = None) -> None:
                 id         INTEGER PRIMARY KEY CHECK (id = 1),
                 nama       TEXT    NOT NULL DEFAULT '',
                 prodi      TEXT    NOT NULL DEFAULT '',
-                target_ipk REAL    NOT NULL DEFAULT 3.50
+                target_ipk REAL    NOT NULL DEFAULT 3.50,
+                fakultas   TEXT    NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS pengaturan (
@@ -82,6 +83,12 @@ def siapkan_database(db_path: str | os.PathLike | None = None) -> None:
             );
             """
         )
+        # Database lama: tambahkan kolom fakultas bila belum ada.
+        kolom_profil = {r[1] for r in conn.execute("PRAGMA table_info(profil)")}
+        if "fakultas" not in kolom_profil:
+            conn.execute(
+                "ALTER TABLE profil ADD COLUMN fakultas TEXT NOT NULL DEFAULT ''"
+            )
         # Baris default (dibuat sekali bila belum ada).
         conn.execute(
             "INSERT OR IGNORE INTO profil (id, nama, prodi, target_ipk) "
@@ -113,18 +120,39 @@ def _parse_json(teks: str, default):
 # PROFIL
 # ---------------------------------------------------------------------------
 def ambil_profil(db_path=None) -> dict:
-    """Mengembalikan profil pengguna: nama, prodi, target_ipk."""
+    """Mengembalikan profil pengguna: nama, prodi, fakultas, target_ipk."""
     with koneksi(db_path) as conn:
-        row = conn.execute("SELECT nama, prodi, target_ipk FROM profil WHERE id = 1").fetchone()
+        kolom = {r[1] for r in conn.execute("PRAGMA table_info(profil)")}
+        if "fakultas" not in kolom:
+            conn.execute(
+                "ALTER TABLE profil ADD COLUMN fakultas TEXT NOT NULL DEFAULT ''"
+            )
+            kolom.add("fakultas")
+        row = conn.execute(
+            "SELECT nama, prodi, fakultas, target_ipk FROM profil WHERE id = 1"
+        ).fetchone()
     if not row:
-        return {"nama": "", "prodi": "", "target_ipk": 3.50}
+        return {"nama": "", "prodi": "", "fakultas": "", "target_ipk": 3.50}
     return {"nama": row["nama"], "prodi": row["prodi"],
+            "fakultas": row["fakultas"] or "",
             "target_ipk": float(row["target_ipk"])}
 
 
-def simpan_profil(nama: str, prodi: str, target_ipk: float, db_path=None) -> None:
-    """Menyimpan profil pengguna (satu baris)."""
+def simpan_profil(nama: str, prodi: str, target_ipk: float,
+                  fakultas: str | None = None, db_path=None) -> None:
+    """Menyimpan profil pengguna (satu baris).
+
+    Bila ``fakultas`` diberikan (bukan None), ikut disimpan; bila None,
+    nilai fakultas yang sudah ada tidak diubah (kompatibel dengan
+    pemanggilan lama simpan_profil(nama, prodi, target_ipk)).
+    """
     with koneksi(db_path) as conn:
+        kolom = {r[1] for r in conn.execute("PRAGMA table_info(profil)")}
+        if "fakultas" not in kolom:
+            conn.execute(
+                "ALTER TABLE profil ADD COLUMN fakultas TEXT NOT NULL DEFAULT ''"
+            )
+            kolom.add("fakultas")
         conn.execute(
             "INSERT INTO profil (id, nama, prodi, target_ipk) VALUES (1, ?, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET nama = excluded.nama, "
@@ -132,6 +160,11 @@ def simpan_profil(nama: str, prodi: str, target_ipk: float, db_path=None) -> Non
             (str(nama or "").strip(), str(prodi or "").strip(),
              float(target_ipk or 0)),
         )
+        if fakultas is not None:
+            conn.execute(
+                "UPDATE profil SET fakultas = ? WHERE id = 1",
+                (str(fakultas or "").strip(),),
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -375,14 +408,30 @@ def impor_semua(data: dict, db_path=None) -> None:
                      max(0.0, sks), nilai),
                 )
 
-        conn.execute(
-            "INSERT INTO profil (id, nama, prodi, target_ipk) VALUES (1, ?, ?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET nama = excluded.nama, "
-            "prodi = excluded.prodi, target_ipk = excluded.target_ipk",
-            (str(profil.get("nama", "") or "").strip(),
-             str(profil.get("prodi", "") or "").strip(),
-             float(profil.get("target_ipk", 3.50) or 0)),
-        )
+        kolom_p = {r[1] for r in conn.execute("PRAGMA table_info(profil)")}
+        fakultas_impor = str(profil.get("fakultas", "") or "").strip()
+        if "fakultas" in kolom_p:
+            conn.execute(
+                "INSERT INTO profil (id, nama, prodi, target_ipk, fakultas) "
+                "VALUES (1, ?, ?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET nama = excluded.nama, "
+                "prodi = excluded.prodi, target_ipk = excluded.target_ipk, "
+                "fakultas = excluded.fakultas",
+                (str(profil.get("nama", "") or "").strip(),
+                 str(profil.get("prodi", "") or "").strip(),
+                 float(profil.get("target_ipk", 3.50) or 0),
+                 fakultas_impor),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO profil (id, nama, prodi, target_ipk) "
+                "VALUES (1, ?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET nama = excluded.nama, "
+                "prodi = excluded.prodi, target_ipk = excluded.target_ipk",
+                (str(profil.get("nama", "") or "").strip(),
+                 str(profil.get("prodi", "") or "").strip(),
+                 float(profil.get("target_ipk", 3.50) or 0)),
+            )
         conn.execute(
             "INSERT INTO pengaturan (id, skala_json, ambang_json) VALUES (1, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET skala_json = excluded.skala_json, "

@@ -515,11 +515,37 @@ def hal_profil() -> None:
     st.caption("Isi profil singkat dan target IPK kamu.")
     profil = db.ambil_profil()
 
+    # Pilihan fakultas & prodi dari daftar UMS (calc.FAKULTAS_PRODI).
+    daftar_fak = calc.daftar_fakultas()
+    fakultas_awal = (profil.get("fakultas") or "").strip()
+    if not fakultas_awal and profil["prodi"]:
+        fakultas_awal = calc.fakultas_dari_prodi(profil["prodi"])
+    opsi_fak = ["— Pilih fakultas —"] + daftar_fak
+    idx_fak = opsi_fak.index(fakultas_awal) if fakultas_awal in opsi_fak else 0
+
+    fakultas = st.selectbox(
+        "Fakultas", opsi_fak, index=idx_fak, key="profil_fakultas")
+    fakultas_dipilih = "" if fakultas == "— Pilih fakultas —" else fakultas
+    daftar_prodi = (calc.daftar_prodi(fakultas_dipilih)
+                    if fakultas_dipilih else [])
+    prodi_lama = (profil["prodi"] or "").strip()
+    opsi_prodi = ["— Pilih program studi —"] + daftar_prodi
+    if prodi_lama and prodi_lama not in daftar_prodi:
+        # Data lama (atau prodi di luar daftar): tetap ditampilkan.
+        opsi_prodi.append(prodi_lama)
+    idx_prodi = (opsi_prodi.index(prodi_lama)
+                 if prodi_lama in opsi_prodi else 0)
+    prodi = st.selectbox(
+        "Program studi", opsi_prodi, index=idx_prodi,
+        key=f"profil_prodi_{fakultas_dipilih or 'kosong'}",
+        disabled=not fakultas_dipilih,
+        help=("Pilih fakultas dulu untuk melihat daftar program studi."
+              if not fakultas_dipilih else None))
+    prodi_dipilih = "" if prodi.startswith("— Pilih") else prodi
+
     with st.form("form_profil"):
         nama = st.text_input("Nama", value=profil["nama"],
                              placeholder="Nama lengkap atau panggilan")
-        prodi = st.text_input("Program studi (opsional)", value=profil["prodi"],
-                              placeholder="Contoh: Teknik Informatika")
         target_ipk = st.number_input(
             "Target IPK", min_value=0.0, max_value=4.0,
             value=float(profil["target_ipk"] or 3.5), step=0.01, format="%.2f",
@@ -527,17 +553,19 @@ def hal_profil() -> None:
         simpan = st.form_submit_button("💾 Simpan profil", type="primary")
 
     if simpan:
-        db.simpan_profil(nama, prodi, float(target_ipk))
+        db.simpan_profil(nama, prodi_dipilih, float(target_ipk),
+                         fakultas=fakultas_dipilih)
         bersihkan_cache()
         flash("sukses", "Profil berhasil disimpan.")
         st.rerun()
 
     st.divider()
     st.subheader("Ringkasan")
-    k1, k2, k3 = st.columns(3)
+    k1, k2, k3, k4 = st.columns(4)
     k1.metric("Nama", profil["nama"] or "-")
-    k2.metric("Program studi", profil["prodi"] or "-")
-    k3.metric("Target IPK", fmt(profil["target_ipk"]))
+    k2.metric("Fakultas", profil.get("fakultas") or "-")
+    k3.metric("Program studi", profil["prodi"] or "-")
+    k4.metric("Target IPK", fmt(profil["target_ipk"]))
 
 
 # ===========================================================================
@@ -1060,7 +1088,8 @@ def hal_dashboard() -> None:
         if setelan_baru != {k: setelan[k] for k in setelan_baru}:
             # Simpan setelan + nama ke SQLite (lewat db.py).
             db.simpan_setelan_studi(**setelan_baru)
-            db.simpan_profil(nama, profil["prodi"], profil["target_ipk"])
+            db.simpan_profil(nama, profil["prodi"], profil["target_ipk"],
+                             fakultas=profil.get("fakultas", ""))
             bersihkan_cache()
             st.rerun()
 
@@ -1071,8 +1100,9 @@ def hal_dashboard() -> None:
 
     if profil["nama"]:
         st.markdown(f"**Halo, {profil['nama']}!**")
-    if profil["prodi"]:
-        st.caption(f"Program studi: {profil['prodi']}")
+    if profil.get("fakultas") or profil["prodi"]:
+        bagian = [x for x in (profil.get("fakultas"), profil["prodi"]) if x]
+        st.caption(f"Program studi: {' · '.join(bagian)}")
 
     # ------------------------------------------------------------------
     # Hitung semua metrik lewat calc.py
