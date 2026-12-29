@@ -203,6 +203,13 @@ def test_pdf_nama_karakter_khusus_dan_tanpa_rusak():
     assert "Rekap Akademik My GPA" in teks
 
 
+def _app_tamu(at):
+    """Tandai sesi sebagai tamu (melewati halaman masuk)."""
+    at.session_state["auth_pengguna"] = {
+        "id": "tamu", "nama": "Tamu", "peran": "Tamu"}
+    return at
+
+
 def test_app_tidak_menampilkan_header_dihapus():
     """Teks header lama & bagian Ringkasan di Profil tidak muncul di UI."""
     import tempfile
@@ -222,6 +229,7 @@ def test_app_tidak_menampilkan_header_dihapus():
                    "nav_ip-semester", "nav_ipk-kumulatif",
                    "nav_nilai-akhir", "nav_pengaturan", "nav_data"):
         at = AppTest.from_file(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py"), default_timeout=30)
+        _app_tamu(at)
         at.run()
         if tombol != "nav_beranda":
             at.sidebar.button(key=tombol).click().run()
@@ -258,6 +266,7 @@ def _jalankan_halaman_data(db_path):
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "app.py")
     at = AppTest.from_file(app_path, default_timeout=30)
+    _app_tamu(at)
     at.run()
     at.sidebar.button(key="nav_data").click().run()
     assert not at.exception, at.exception

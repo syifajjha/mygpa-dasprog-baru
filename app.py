@@ -19,6 +19,8 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+import auth
+import auth_page
 import calc
 import db
 import excel_export
@@ -39,20 +41,20 @@ st.set_page_config(
     layout="wide",
 )
 
-# Membuat tabel database + baris default saat aplikasi pertama kali jalan.
-db.siapkan_database()
-# Tabel setelan studi/dashboard (target SKS kelulusan, preferensi tampilan).
-db.siapkan_tabel_studi()
-# Tabel rencana semester (terpisah dari tabel nilai yang sudah ada).
-db.siapkan_tabel_rencana()
-# Tabel batas beban SKS (default 24 & 20 SKS, via db.py).
-db.siapkan_tabel_batas_sks()
-# Kolom target di tabel pengaturan yang sudah ada (bukan tabel baru).
-db.siapkan_kolom_target()
-# Kolom ambang syarat kelulusan + tabel checklist_kualitatif & tugas_akhir.
-db.siapkan_kolom_syarat_lulus()
-db.siapkan_tabel_checklist()
-db.siapkan_tabel_tugas_akhir()
+# Tabel akun & sesi (terpisah dari data akademik; selalu di database utama).
+auth.siapkan_tabel()
+
+
+def _siapkan_semua_tabel() -> None:
+    """Membuat tabel database aktif + baris default bila belum ada."""
+    db.siapkan_database()
+    db.siapkan_tabel_studi()
+    db.siapkan_tabel_rencana()
+    db.siapkan_tabel_batas_sks()
+    db.siapkan_kolom_target()
+    db.siapkan_kolom_syarat_lulus()
+    db.siapkan_tabel_checklist()
+    db.siapkan_tabel_tugas_akhir()
 
 # ---------------------------------------------------------------------------
 # BANNER HEADER
@@ -61,6 +63,8 @@ db.siapkan_tabel_tugas_akhir()
 # lokasi app.py supaya tetap benar saat dijalankan dari folder lain.
 HEADER_IMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "assets", "banner_mygpa_1600x900.jpg")
+BACKGROUND_LOGIN = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "assets", "background_2.jpg")
 
 
 def tampilkan_header() -> None:
@@ -531,8 +535,13 @@ def hal_beranda() -> None:
     if os.path.exists(LOGO_PATH):
         st.image(LOGO_PATH, width=64)
     st.title("MyGPA")
-    st.caption("Pantau IP, IPK, dan target akademikmu. Data tersimpan di "
-               "perangkat ini, tanpa login.")
+    if _peran_aktif == auth.PERAN_TAMU:
+        st.caption("Pantau IP, IPK, dan target akademikmu. Mode tamu: data "
+                   "tersimpan lewat kode tamu di URL (?tamu=...).")
+    else:
+        st.caption(f"Pantau IP, IPK, dan target akademikmu. Data tersimpan "
+                   f"di akun {_pengguna_aktif.get('nama') or _id_aktif} "
+                   f"({_id_aktif}).")
 
     profil = db.ambil_profil()
     pengaturan = db.ambil_pengaturan()
@@ -2297,6 +2306,125 @@ HALAMAN = {
     for judul, fungsi in grup
 }
 
+# ---------------------------------------------------------------------------
+# SESI LOGIN, MODE TAMU, DAN PENGALIHAN PERAN
+# ---------------------------------------------------------------------------
+# Sesi disimpan di session_state; bila halaman di-refresh, token sesi acak
+# bertanda tangan (berlaku 7 hari) di cookie dipulihkan menjadi sesi baru.
+KUNCI_PENGGUNA = "auth_pengguna"
+
+
+def _token_dari_cookie() -> str:
+    return auth_page.baca_token_cookie()
+
+
+def _pulihkan_sesi() -> None:
+    if st.session_state.get(KUNCI_PENGGUNA):
+        return
+    token = _token_dari_cookie()
+    if not token:
+        return
+    akun = auth.verifikasi_token_sesi(token)
+    if akun:
+        st.session_state[KUNCI_PENGGUNA] = akun
+        st.session_state["_auth_token"] = token
+    else:
+        auth_page._hapus_token_cookie()
+
+
+def _keluar() -> None:
+    """Menghapus sesi (database + cookie) dan kembali ke halaman masuk."""
+    token = st.session_state.get("_auth_token") or _token_dari_cookie()
+    if token:
+        try:
+            auth.hapus_sesi(token)
+        except Exception:
+            pass
+    for kunci in (KUNCI_PENGGUNA, "_auth_token", "auth_mode",
+                  "auth_kode_pemulihan", "auth_dari_tamu",
+                  "auth_tawaran_tamu", "auth_sudah_tawar_tamu"):
+        st.session_state.pop(kunci, None)
+    auth_page._hapus_token_cookie()
+    db.atur_db_aktif(None)
+    st.rerun()
+
+
+def _pindah_data_tamu() -> None:
+    """Menyalin data mode tamu ke database akun mahasiswa yang login."""
+    akun = st.session_state.get(KUNCI_PENGGUNA) or {}
+    tujuan = db.path_data_akun("Mahasiswa", akun.get("id", ""))
+    db.salin_data_akademik(db.path_utama(), tujuan)
+    _siapkan_semua_tabel()
+    bersihkan_cache()
+    st.session_state["auth_tawaran_tamu"] = False
+    flash("sukses", "Data tamu berhasil dipindahkan ke akunmu.")
+
+
+_pulihkan_sesi()
+auth_page.terapkan_cookie_tertunda()
+
+if not st.session_state.get(KUNCI_PENGGUNA):
+    db.atur_db_aktif(None)
+    _siapkan_semua_tabel()
+    auth_page.tampilkan_halaman_masuk(HEADER_IMAGE, BACKGROUND_LOGIN)
+    st.stop()
+
+_pengguna_aktif = dict(st.session_state[KUNCI_PENGGUNA])
+_peran_aktif = _pengguna_aktif.get("peran")
+_id_aktif = str(_pengguna_aktif.get("id") or "")
+if _peran_aktif == auth.PERAN_TAMU:
+    _id_aktif = auth_page.pastikan_kode_tamu()
+
+# Data akademik terikat ke akun: mahasiswa memakai database milik NIM-nya;
+# mode tamu memakai database utama seperti sebelumnya.
+if _peran_aktif == auth.PERAN_MAHASISWA:
+    db.atur_db_aktif(db.path_data_akun(auth.PERAN_MAHASISWA, _id_aktif))
+else:
+    db.atur_db_aktif(None)
+_siapkan_semua_tabel()
+
+
+def tampilkan_identitas_sidebar() -> None:
+    """Nama, peran, dan tombol Keluar di sidebar (setelah login/tamu)."""
+    nama = _pengguna_aktif.get("nama") or _id_aktif or "Pengguna"
+    peran = _peran_aktif or "Tamu"
+    with st.sidebar:
+        st.markdown(
+            f"<div style='padding:0.55rem 0.7rem;border-radius:10px;"
+            "background:rgba(255,255,255,0.16);border:1px solid "
+            "rgba(255,255,255,0.28);margin-bottom:0.5rem;'>"
+            f"<div style='font-weight:800;color:#ffffff;font-size:0.95rem;'>"
+            f"{nama}</div>"
+            f"<div style='font-size:0.8rem;color:#dcebff;'>{peran}"
+            f"{' · ' + _id_aktif if peran != auth.PERAN_TAMU else ''}</div>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        if st.button("🚪 Keluar", key="tombol_keluar", width="stretch"):
+            _keluar()
+
+
+# Halaman sementara dosen (dasbor lengkap dikerjakan terpisah).
+if _peran_aktif == auth.PERAN_DOSEN:
+    tampilkan_header()
+    with st.container(key="dasbor_dosen_sementara"):
+        st.title("Dasbor dosen (segera hadir)")
+        st.markdown(
+            f"Halo, **{_pengguna_aktif.get('nama') or _id_aktif}** "
+            f"(username: `{_id_aktif}`). Halaman ini masih dalam "
+            "pengembangan."
+        )
+        st.info("Fitur dasbor dosen yang lengkap akan tersedia di "
+                "pembaruan berikutnya.")
+        if st.button("🚪 Keluar", key="tombol_keluar_dosen", type="primary"):
+            _keluar()
+    st.stop()
+
+# Identitas akun/tamu + tombol Keluar di sidebar.
+tampilkan_identitas_sidebar()
+if _peran_aktif == auth.PERAN_TAMU:
+    st.sidebar.caption(f"Kode data tamu: `{_id_aktif}`")
+
 # Logo UMS di sidebar, tepat di atas kotak "Cari menu".
 if os.path.exists(SIDEBAR_LOGO_UMS):
     st.sidebar.image(SIDEBAR_LOGO_UMS, width="stretch")
@@ -2342,6 +2470,53 @@ else:
     if latar_beranda:
         st.markdown(latar_beranda_css(BACKGROUND_UMS), unsafe_allow_html=True)
 pesan_flash()
+
+
+def _tawaran_pindah_data_tamu() -> None:
+    """Menawarkan sekali pemindahan data tamu ke akun mahasiswa.
+
+    Tawaran hanya muncul bila sesi datang dari mode tamu (kode tamu ada di
+    URL ?tamu=... atau baru saja dari tombol Coba tanpa akun) dan database
+    tamu berisi data, sedangkan database akun masih kosong.
+    """
+    if _peran_aktif != auth.PERAN_MAHASISWA:
+        return
+    if st.session_state.get("auth_sudah_tawar_tamu"):
+        return
+    kode_tamu = st.query_params.get("tamu")
+    if isinstance(kode_tamu, list):
+        kode_tamu = kode_tamu[0] if kode_tamu else None
+    dari_tamu = bool(st.session_state.get("auth_dari_tamu")) or (
+        auth.kode_tamu_valid(kode_tamu))
+    if not dari_tamu:
+        st.session_state["auth_sudah_tawar_tamu"] = True
+        return
+    if not db.ada_data_akademik(db.path_utama()):
+        st.session_state["auth_sudah_tawar_tamu"] = True
+        return
+    if db.ada_data_akademik(db.path_data_akun("Mahasiswa", _id_aktif)):
+        st.session_state["auth_sudah_tawar_tamu"] = True
+        return
+    st.session_state["auth_sudah_tawar_tamu"] = True
+    st.session_state["auth_tawaran_tamu"] = True
+
+
+_tawaran_pindah_data_tamu()
+if st.session_state.get("auth_tawaran_tamu"):
+    with st.container(border=True, key="tawaran_pindah_tamu"):
+        st.markdown("### Pindahkan data tamu ke akunku?")
+        st.caption("Kami menemukan data dari mode tamu. Salin datanya ke "
+                   "akunmu sekarang? Data tamu tetap ada sampai kamu "
+                   "mengosongkannya.")
+        kolom_ya, kolom_nanti = st.columns(2)
+        if kolom_ya.button("Ya, pindahkan", key="tawaran_pindah_ya",
+                           type="primary", width="stretch"):
+            _pindah_data_tamu()
+            st.rerun()
+        if kolom_nanti.button("Nanti saja", key="tawaran_pindah_nanti",
+                              width="stretch"):
+            st.session_state["auth_tawaran_tamu"] = False
+            st.rerun()
 
 halaman_aktif.run()
 

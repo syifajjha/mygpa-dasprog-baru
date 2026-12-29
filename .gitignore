@@ -1,4 +1,10 @@
 mygpa.db
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+data_pengguna/
+.streamlit/secrets.toml
 __pycache__/
 .pytest_cache/
 .venv/

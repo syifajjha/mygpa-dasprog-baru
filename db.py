@@ -16,8 +16,10 @@ Struktur tabel:
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -26,7 +28,43 @@ import calc
 # Lokasi file database. Bisa dioverride lewat environment variable MYGPA_DB
 # (berguna untuk pengujian) — default di folder yang sama dengan db.py.
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = Path(os.environ.get("MYGPA_DB", BASE_DIR / "mygpa.db"))
+
+# Database aktif per sesi (contextvar) supaya sesi mahasiswa yang login
+# tidak saling menimpa dengan sesi tamu saat berjalan bersamaan.
+_DB_AKTIF: contextvars.ContextVar = contextvars.ContextVar(
+    "mygpa_db_aktif", default=None)
+_DB_BAWAAN = BASE_DIR / "mygpa.db"
+DB_PATH = Path(os.environ.get("MYGPA_DB", _DB_BAWAAN))
+
+
+def path_utama() -> Path:
+    """Path database utama (akun, sesi login, dan data tamu/legacy)."""
+    env = os.environ.get("MYGPA_DB")
+    if env:
+        return Path(env)
+    return Path(DB_PATH)
+
+
+def db_aktif() -> Path:
+    """Path database yang sedang dipakai sesi ini."""
+    pilihan = _DB_AKTIF.get()
+    if pilihan is not None:
+        return Path(pilihan)
+    return path_utama()
+
+
+def path_data_akun(peran: str, id_user: str) -> Path:
+    """Path database data akademik milik satu akun pengguna."""
+    peran_bersih = re.sub(r"[^a-z]", "", str(peran or "").lower()) or "akun"
+    id_bersih = re.sub(r"[^A-Za-z0-9._-]", "_", str(id_user or "")) or "user"
+    folder = path_utama().parent / "data_pengguna"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{peran_bersih}_{id_bersih}.db"
+
+
+def atur_db_aktif(db_path: str | os.PathLike | None = None) -> None:
+    """Mengganti database aktif sesi ini. Tanpa argumen => database utama."""
+    _DB_AKTIF.set(Path(db_path) if db_path else None)
 
 
 # ---------------------------------------------------------------------------
@@ -34,7 +72,8 @@ DB_PATH = Path(os.environ.get("MYGPA_DB", BASE_DIR / "mygpa.db"))
 # ---------------------------------------------------------------------------
 def koneksi(db_path: str | os.PathLike | None = None) -> sqlite3.Connection:
     """Membuka koneksi SQLite (foreign key aktif, baris bisa diakses by name)."""
-    path = Path(db_path) if db_path else DB_PATH
+    path = Path(db_path) if db_path else db_aktif()
+    path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -939,4 +978,118 @@ def simpan_tugas_akhir(jalur: str, jenis_luaran: str, similarity: float | None,
             (str(jalur or "Skripsi"), str(jenis_luaran or ""),
              (float(similarity) if similarity is not None else None),
              str(nilai_ta or ""), str(status_validasi or "Belum")),
+        )
+
+
+# ---------------------------------------------------------------------------
+# DATA PER AKUN & PEMINDAHAN DATA TAMU
+# ---------------------------------------------------------------------------
+# Tabel data akademik (tanpa tabel akun/sesi) yang ikut disalin saat data
+# tamu dipindahkan ke akun mahasiswa.
+TABEL_DATA_AKADEMIK = (
+    "profil", "pengaturan", "semester", "mata_kuliah", "nilai_akhir",
+    "pengaturan_studi", "rencana_semester", "batas_sks",
+    "checklist_kualitatif", "tugas_akhir",
+)
+
+
+def ada_data_akademik(db_path=None) -> bool:
+    """True bila database punya data yang layak dipindahkan ke akun."""
+    path = Path(db_path) if db_path else db_aktif()
+    if not path.exists():
+        return False
+    try:
+        with koneksi(path) as conn:
+            tabel = {r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if "profil" in tabel:
+                row = conn.execute(
+                    "SELECT nama, prodi FROM profil WHERE id = 1").fetchone()
+                if row and (str(row["nama"] or "").strip()
+                            or str(row["prodi"] or "").strip()):
+                    return True
+            if "semester" in tabel:
+                jumlah = conn.execute(
+                    "SELECT COUNT(*) FROM semester").fetchone()[0]
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM mata_kuliah").fetchone()
+                if jumlah > 1 or row[0] > 0:
+                    return True
+            if "nilai_akhir" in tabel:
+                row = conn.execute(
+                    "SELECT nama_mk, komponen_json FROM nilai_akhir "
+                    "WHERE id = 1").fetchone()
+                if row and str(row["nama_mk"] or "").strip():
+                    return True
+    except sqlite3.Error:
+        return False
+    return False
+
+
+def salin_data_akademik(sumber, tujuan) -> None:
+    """Menyalin seluruh data akademik dari database tamu ke database akun.
+
+    Tabel akun/sesi tidak ikut disalin dan tabel lama tidak diubah
+    strukturnya; hanya isi tabel data yang diganti dengan data sumber.
+    """
+    sumber_path = Path(sumber)
+    tujuan_path = Path(tujuan)
+    if not sumber_path.exists() or sumber_path.resolve() == tujuan_path.resolve():
+        return
+    siapkan_database(tujuan_path)
+    siapkan_tabel_studi(tujuan_path)
+    siapkan_tabel_rencana(tujuan_path)
+    siapkan_tabel_batas_sks(tujuan_path)
+    siapkan_kolom_target(tujuan_path)
+    siapkan_kolom_syarat_lulus(tujuan_path)
+    siapkan_tabel_checklist(tujuan_path)
+    siapkan_tabel_tugas_akhir(tujuan_path)
+
+    with koneksi(sumber_path) as asal:
+        tabel_asal = {r[0] for r in asal.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")}
+    with koneksi(tujuan_path) as conn:
+        for nama in reversed(TABEL_DATA_AKADEMIK):
+            if nama in ("semester",):
+                conn.execute("DELETE FROM mata_kuliah")
+            if nama in tabel_asal:
+                try:
+                    conn.execute(f"DELETE FROM {nama}")
+                except sqlite3.Error:
+                    pass
+        for nama in TABEL_DATA_AKADEMIK:
+            if nama not in tabel_asal:
+                continue
+            with koneksi(sumber_path) as asal:
+                kolom_asal = [r[1] for r in asal.execute(
+                    f"PRAGMA table_info({nama})")]
+                baris = asal.execute(f"SELECT * FROM {nama}").fetchall()
+            if not baris:
+                continue
+            kolom_tujuan = {r[1] for r in conn.execute(
+                f"PRAGMA table_info({nama})")}
+            kolom = [k for k in kolom_asal if k in kolom_tujuan]
+            if not kolom:
+                continue
+            tempat = ", ".join("?" for _ in kolom)
+            daftar_kolom = ", ".join(kolom)
+            for row in baris:
+                conn.execute(
+                    f"INSERT OR REPLACE INTO {nama} ({daftar_kolom}) "
+                    f"VALUES ({tempat})",
+                    [row[k] for k in kolom],
+                )
+        # Pastikan baris default tetap ada.
+        conn.execute(
+            "INSERT OR IGNORE INTO pengaturan (id, skala_json, ambang_json) "
+            "VALUES (1, ?, ?)",
+            (json.dumps(calc.SKALA_DEFAULT), json.dumps(calc.AMBANG_DEFAULT)),
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO profil (id, nama, prodi, target_ipk) "
+            "VALUES (1, '', '', 3.50)"
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO batas_sks (id, batas_maks, batas_normal) "
+            "VALUES (1, 24, 20)"
         )
