@@ -410,3 +410,250 @@ def buat_pdf(data: dict | None = None) -> bytes:
     return build_laporan_pdf(
         data.get("profil"), data.get("pengaturan"),
         data.get("semester"), data.get("nilai_akhir"))
+
+
+# ---------------------------------------------------------------------------
+# LEMBAR BIMBINGAN (satu halaman A4 untuk pertemuan dosen wali)
+# ---------------------------------------------------------------------------
+JUDUL_LEMBAR = "Lembar Bimbingan Dosen Wali"
+CATATAN_LEMBAR = ("Data diisi sendiri oleh mahasiswa, bukan data resmi BAAK. "
+                  "Jangan dijadikan dasar keputusan resmi.")
+
+
+def _baris_tabel(baris: list) -> Table:
+    """Tabel sederhana tanpa header (label: nilai) untuk lembar bimbingan."""
+    tabel = Table(baris, colWidths=[4.8 * cm, 12.2 * cm])
+    tabel.setStyle(TableStyle([
+        ("FONTNAME", (0, 0), (0, -1), "Helvetica"),
+        ("FONTNAME", (1, 0), (1, -1), "Helvetica"),
+        ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+        ("GRID", (0, 0), (-1, -1), 0.35, _WARNA_GARIS),
+        ("BACKGROUND", (0, 0), (0, -1), _WARNA_HEADER),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 1.8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1.8),
+    ]))
+    return tabel
+
+
+def _grafik_ip_sederhana(tren: list[dict]):
+    """Grafik batang IP sederhana (reportlab graphics) untuk lembar bimbingan.
+
+    Batang vertikal dengan tinggi proporsional IP (skala 0-4). Angka IP
+    ditulis di atas batang dan nama semester di bawahnya.
+    Mengembalikan Drawing, atau None bila tidak ada titik IP.
+    """
+    titik = [(str(t.get("semester") or f"S{i}"), t.get("ip"))
+             for i, t in enumerate(tren or [], start=1)
+             if t.get("ip") is not None]
+    if not titik:
+        return None
+    from reportlab.graphics.shapes import Drawing, Rect, String
+
+    lebar_total = 17.0 * cm
+    tinggi_grafik = 2.5 * cm
+    ruang_bawah = 0.5 * cm
+    ruang_atas = 0.45 * cm
+    tinggi_area = tinggi_grafik - ruang_bawah - ruang_atas
+    jumlah = len(titik)
+    lebar_slot = lebar_total / max(1, jumlah)
+    lebar_batang = min(lebar_slot * 0.55, 1.5 * cm)
+
+    gambar = Drawing(lebar_total, tinggi_grafik)
+    # Garis dasar (0) dan garis atas (4.0)
+    gambar.add(Rect(0, ruang_bawah, lebar_total, tinggi_area,
+                    fillColor=colors.HexColor("#f4f9ff"),
+                    strokeColor=_WARNA_GARIS, strokeWidth=0.4))
+    for i, (nama_sem, ip) in enumerate(titik):
+        try:
+            nilai = max(0.0, min(4.0, float(ip)))
+        except (TypeError, ValueError):
+            nilai = 0.0
+        tinggi = max(0.12 * cm, tinggi_area * nilai / 4.0)
+        x = i * lebar_slot + (lebar_slot - lebar_batang) / 2
+        gambar.add(Rect(
+            x, ruang_bawah, lebar_batang, tinggi,
+            fillColor=colors.HexColor("#0d9488"),
+            strokeColor=colors.HexColor("#115e59"), strokeWidth=0.3))
+        gambar.add(String(
+            x + lebar_batang / 2, ruang_bawah + tinggi + 0.08 * cm,
+            calc.format_angka(ip, 2), fontName="Helvetica-Bold",
+            fontSize=8, textAnchor="middle",
+            fillColor=colors.HexColor("#115e59")))
+        label = nama_sem
+        if len(label) > 18:
+            label = label[:17] + "\u2026"
+        gambar.add(String(
+            i * lebar_slot + lebar_slot / 2, 0.15 * cm, label,
+            fontName="Helvetica", fontSize=7,
+            textAnchor="middle", fillColor=_WARNA_TEKS_ABU))
+    return gambar
+
+
+def styles_lembar():
+    """Styles ringkas untuk lembar bimbingan."""
+    styles = getSampleStyleSheet()
+    if "Batang" not in styles:
+        styles.add(ParagraphStyle(
+            name="Batang", parent=styles["Normal"], fontSize=8,
+            textColor=colors.HexColor("#0d9488"), alignment=1))
+    styles.add(ParagraphStyle(
+        name="KecilLembar", parent=styles["Normal"], fontSize=7.5,
+        textColor=_WARNA_TEKS_ABU))
+    styles.add(ParagraphStyle(
+        name="CatatanLembar", parent=styles["Normal"], fontSize=8,
+        textColor=colors.HexColor("#6b4500"),
+        backColor=colors.HexColor("#fff8e6"), borderPadding=4))
+    return styles
+
+
+def build_lembar_bimbingan_pdf(
+        profil: dict | None,
+        mahasiswa: dict | None,
+        pengaturan: dict | None,
+        semester: list[dict] | None,
+        status_lampu: dict | None,
+        target_ipk: float | None,
+        syarat_belum: list[str] | None,
+        nama_dosen: str = "",
+        catatan_pertemuan: str = "") -> bytes:
+    """Membuat Lembar Bimbingan A4 satu halaman (PDF bytes, reportlab).
+
+    Teks Indonesia memakai font standar Helvetica (latin-1, tanpa karakter
+    di luar itu). Kolom catatan pertemuan dibiarkan kosong (garis-garis).
+    """
+    styles = styles_lembar()
+    profil = profil or {}
+    mahasiswa = mahasiswa or {}
+    pengaturan = pengaturan or {}
+    semester = list(semester or [])
+    status_lampu = status_lampu or {}
+    syarat_belum = list(syarat_belum or [])
+    skala = pengaturan.get("skala") or calc.SKALA_DEFAULT
+
+    from reportlab.lib.pagesizes import A4 as _A4
+    from reportlab.platypus import SimpleDocTemplate as _SDT
+
+    buffer = io.BytesIO()
+    dokumen = _SDT(
+        buffer, pagesize=_A4,
+        leftMargin=1.6 * cm, rightMargin=1.6 * cm,
+        topMargin=1.4 * cm, bottomMargin=1.6 * cm,
+        title=JUDUL_LEMBAR, author="MyGPA",
+    )
+
+    def _footer(canvas, doc):
+        canvas.saveState()
+        lebar_hal, _ = _A4
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(_WARNA_TEKS_ABU)
+        canvas.drawString(1.6 * cm, 0.9 * cm, TEKS_FOOTER)
+        nomor = f"Halaman 1"
+        canvas.drawRightString(lebar_hal - 1.6 * cm, 0.9 * cm, nomor)
+        canvas.restoreState()
+
+    isi = []
+    # Kop
+    logo = _logo_obj(1.6)
+    kiri = [Paragraph(f"<b>{JUDUL_LEMBAR}</b>", styles["Title"]),
+            Paragraph(f"Tanggal cetak: "
+                      f"{datetime.now().strftime('%d-%m-%Y %H:%M')}",
+                      styles["Normal"])]
+    if logo is not None:
+        tabel_kop = Table([[logo, kiri]], colWidths=[2.2 * cm, 14.8 * cm])
+        tabel_kop.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        isi.append(tabel_kop)
+    else:
+        isi.extend(kiri)
+    isi.append(Spacer(1, 0.16 * cm))
+    isi.append(Paragraph(CATATAN_LEMBAR, styles["CatatanLembar"]))
+    isi.append(Spacer(1, 0.16 * cm))
+
+    # Profil singkat
+    isi.append(_judul_bagian("Profil Mahasiswa", styles))
+    isi.append(_baris_tabel([
+        ["Nama", str(mahasiswa.get("nama")
+                     or profil.get("nama") or "-")],
+        ["NIM", str(mahasiswa.get("nim") or "-")],
+        ["Program studi", str(profil.get("prodi") or "-")],
+        ["Fakultas", str(profil.get("fakultas") or "-")],
+        ["Kelas bimbingan", str(mahasiswa.get("kelas") or "-")],
+        ["Dosen wali", str(nama_dosen or "-")],
+    ]))
+    isi.append(Spacer(1, 0.16 * cm))
+
+    # Ringkasan IPK, SKS lulus, status lampu
+    cum = calc.ipk_kumulatif(semester, skala)
+    sks_lulus = calc.total_sks_lulus(semester, skala)
+    isi.append(_judul_bagian("Ringkasan Akademik", styles))
+    baris_ringkas = [
+        ["IPK", _angka(cum.get("ipk"), 2)],
+        ["SKS lulus", _sks(sks_lulus)],
+        ["Total SKS dinilai", _sks(cum.get("total_sks"))],
+        ["Status lampu", str(status_lampu.get("status") or "-")],
+        ["Alasan status",
+         "; ".join(str(a) for a in (status_lampu.get("alasan") or []))
+         or "-"],
+        ["Target IPK", _angka(target_ipk, 2) if target_ipk else "Belum diisi"],
+        ["Selisih ke target",
+         _angka(calc.selisih_ipk(cum.get("ipk"), target_ipk), 2)],
+    ]
+    isi.append(_baris_tabel(baris_ringkas))
+    isi.append(Spacer(1, 0.16 * cm))
+
+    # Tren IP: tabel + grafik sederhana
+    isi.append(_judul_bagian("Tren IP per Semester", styles))
+    rekap = calc.rekap_semester(semester, skala)
+    if rekap:
+        baris_rekap = [["Semester", "SKS", "IP", "IPK"]]
+        for r in rekap:
+            baris_rekap.append([
+                str(r.get("nama") or "-"), _sks(r.get("sks")),
+                _angka(r.get("ip"), 2), _angka(r.get("ipk"), 2)])
+        isi.append(_tabel(baris_rekap, [7.5 * cm, 2.5 * cm, 3.5 * cm,
+                                        3.5 * cm], styles))
+        grafik = _grafik_ip_sederhana(
+            [{"semester": r.get("nama"), "ip": r.get("ip")} for r in rekap])
+        if grafik is not None:
+            isi.append(Spacer(1, 0.10 * cm))
+            isi.append(grafik)
+    else:
+        isi.append(_teks_kosong(styles))
+    isi.append(Spacer(1, 0.16 * cm))
+
+    # Syarat lulus yang belum terpenuhi
+    isi.append(_judul_bagian("Syarat Lulus yang Belum Terpenuhi", styles))
+    if syarat_belum:
+        for teks in syarat_belum:
+            isi.append(Paragraph(f"- {_esc(str(teks))}",
+                                 styles["Normal"]))
+    else:
+        isi.append(Paragraph("Semua syarat kelulusan akademik yang bisa dicek "
+                             "otomatis sudah terpenuhi.",
+                             styles["Normal"]))
+    isi.append(Spacer(1, 0.16 * cm))
+
+    # Kolom catatan pertemuan (kosong)
+    isi.append(_judul_bagian("Catatan Pertemuan", styles))
+    baris_catatan = [[""] for _ in range(4)]
+    tabel_catatan = Table(baris_catatan, colWidths=[17.0 * cm],
+                          rowHeights=[0.55 * cm] * 4)
+    tabel_catatan.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.4, _WARNA_GARIS),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]))
+    isi.append(tabel_catatan)
+    if catatan_pertemuan:
+        isi.append(Spacer(1, 0.10 * cm))
+        isi.append(Paragraph(_esc(str(catatan_pertemuan)), styles["Normal"]))
+
+    dokumen.build(isi, onFirstPage=_footer, onLaterPages=_footer)
+    return buffer.getvalue()

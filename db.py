@@ -1142,6 +1142,19 @@ def siapkan_tabel_kelas(db_path=None) -> None:
                 sks_tertinggal_merah REAL NOT NULL DEFAULT 12.0,
                 selisih_target_kuning REAL NOT NULL DEFAULT 0.5
             );
+            CREATE TABLE IF NOT EXISTS kiriman_rencana (
+                id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+                kelas_id           INTEGER NOT NULL
+                                   REFERENCES kelas(id) ON DELETE CASCADE,
+                dosen              TEXT NOT NULL,
+                nim                TEXT NOT NULL,
+                waktu              TEXT NOT NULL,
+                rencana_json       TEXT NOT NULL,
+                catatan_mahasiswa  TEXT NOT NULL DEFAULT '',
+                status             TEXT NOT NULL DEFAULT 'menunggu',
+                komentar_dosen     TEXT NOT NULL DEFAULT '',
+                waktu_balasan      TEXT NOT NULL DEFAULT ''
+            );
             """
         )
 
@@ -1391,3 +1404,91 @@ def reset_ambang_peringatan(kelas_id: int, db_path=None) -> None:
             "DELETE FROM ambang_peringatan WHERE kelas_id = ?",
             (int(kelas_id),),
         )
+
+
+# ---------------------------------------------------------------------------
+# MEJA PERWALIAN: KIRIMAN RENCANA MAHASISWA (tabel kiriman_rencana)
+# ---------------------------------------------------------------------------
+def buat_kiriman_rencana(kelas_id: int, dosen: str, nim: str,
+                         rencana: dict, catatan: str = "",
+                         db_path=None) -> int:
+    """Menyimpan satu kiriman rencana (status awal 'menunggu')."""
+    from datetime import datetime, timezone
+    waktu = datetime.now(timezone.utc).isoformat()
+    with koneksi(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO kiriman_rencana (kelas_id, dosen, nim, waktu, "
+            "rencana_json, catatan_mahasiswa, status, komentar_dosen, "
+            "waktu_balasan) VALUES (?, ?, ?, ?, ?, ?, 'menunggu', '', '')",
+            (int(kelas_id), str(dosen or "").strip().lower(),
+             str(nim or "").strip().upper(), waktu,
+             json.dumps(rencana or {}, ensure_ascii=False),
+             str(catatan or "").strip()),
+        )
+        return int(cur.lastrowid)
+
+
+def ambil_kiriman_rencana(kiriman_id: int, db_path=None) -> dict | None:
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, kelas_id, dosen, nim, waktu, rencana_json, "
+            "catatan_mahasiswa, status, komentar_dosen, waktu_balasan "
+            "FROM kiriman_rencana WHERE id = ?", (int(kiriman_id),),
+        ).fetchone()
+    if not row:
+        return None
+    hasil = dict(row)
+    hasil["rencana"] = _parse_json(hasil.get("rencana_json"), {})
+    return hasil
+
+
+def daftar_kiriman_rencana_mahasiswa(nim: str, db_path=None) -> list[dict]:
+    with koneksi(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, kelas_id, dosen, nim, waktu, rencana_json, "
+            "catatan_mahasiswa, status, komentar_dosen, waktu_balasan "
+            "FROM kiriman_rencana WHERE nim = ? "
+            "ORDER BY waktu DESC, id DESC",
+            (str(nim or "").strip().upper(),),
+        ).fetchall()
+    hasil = []
+    for row in rows:
+        item = dict(row)
+        item["rencana"] = _parse_json(item.get("rencana_json"), {})
+        hasil.append(item)
+    return hasil
+
+
+def daftar_kiriman_rencana_dosen(dosen: str, db_path=None) -> list[dict]:
+    with koneksi(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, kelas_id, dosen, nim, waktu, rencana_json, "
+            "catatan_mahasiswa, status, komentar_dosen, waktu_balasan "
+            "FROM kiriman_rencana WHERE dosen = ? "
+            "ORDER BY waktu DESC, id DESC",
+            (str(dosen or "").strip().lower(),),
+        ).fetchall()
+    hasil = []
+    for row in rows:
+        item = dict(row)
+        item["rencana"] = _parse_json(item.get("rencana_json"), {})
+        hasil.append(item)
+    return hasil
+
+
+def perbarui_kiriman_status(kiriman_id: int, dosen: str, status: str,
+                            komentar: str, db_path=None) -> bool:
+    """Memperbarui HANYA status & komentar dosen (isi rencana tidak diubah)."""
+    from datetime import datetime, timezone
+    status_baku = str(status or "").strip().lower()
+    if status_baku not in ("menunggu", "disetujui", "perlu_revisi"):
+        return False
+    waktu = datetime.now(timezone.utc).isoformat()
+    with koneksi(db_path) as conn:
+        cur = conn.execute(
+            "UPDATE kiriman_rencana SET status = ?, komentar_dosen = ?, "
+            "waktu_balasan = ? WHERE id = ? AND dosen = ?",
+            (status_baku, str(komentar or "").strip(), waktu,
+             int(kiriman_id), str(dosen or "").strip().lower()),
+        )
+        return cur.rowcount > 0

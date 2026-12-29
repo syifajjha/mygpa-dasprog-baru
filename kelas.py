@@ -380,14 +380,20 @@ def _target_ipk_mahasiswa(data_mhs: dict) -> float | None:
 
 
 def _ringkas_satu_mahasiswa(nim: str, nama: str, kelas: dict,
-                            db_path=None) -> dict:
-    """Menghitung ringkasan satu mahasiswa memakai calc.py + lampu.py."""
+                            db_path=None, nama_tampil: str | None = None) -> dict:
+    """Menghitung ringkasan satu mahasiswa memakai calc.py + lampu.py.
+
+    ``nama_tampil`` (bila diisi) dipakai sebagai nama di daftar; nama asli
+    dari profil mahasiswa tetap ada di kunci ``profil``.
+    """
     path = _path(db_path)
     data = _baca_mahasiswa(nim, path)
+    nama_pilihan = (str(nama_tampil).strip()
+                    if nama_tampil and str(nama_tampil).strip() else None)
     ambang = db.ambil_ambang_peringatan(kelas["id"], path)
     if not data.get("ada_file"):
         return {
-            "nim": nim, "nama": nama, "kelas_id": kelas["id"],
+            "nim": nim, "nama": (nama_pilihan or nama), "kelas_id": kelas["id"],
             "kelas_nama": kelas["nama"],
             "ipk": None, "ip_terakhir": None, "sks_lulus": 0.0,
             "predikat": calc.NILAI_KOSONG,
@@ -429,7 +435,8 @@ def _ringkas_satu_mahasiswa(nim: str, nama: str, kelas: dict,
     profil = data.get("profil") or {}
     return {
         "nim": nim,
-        "nama": (nama or profil.get("nama") or nim),
+        "nama": (nama_pilihan or str(nama or "").strip()
+                 or str(profil.get("nama") or "").strip() or nim),
         "kelas_id": kelas["id"],
         "kelas_nama": kelas["nama"],
         "ipk": status["ipk"],
@@ -473,7 +480,8 @@ def data_mahasiswa_untuk_dosen(dosen: str, nim: str, kelas_id: int | None = None
             return None
         kelas = kelas_minta
     nama = nama_mahasiswa(nim, db_path)
-    hasil = _ringkas_satu_mahasiswa(nim, nama, kelas, db_path)
+    hasil = _ringkas_satu_mahasiswa(nim, nama, kelas, db_path,
+                                    nama_tampil=nama)
     if catat_detail:
         db.catat_jejak_akses(
             str(dosen).strip().lower(), str(nim).strip().upper(),
@@ -498,8 +506,9 @@ def daftar_mahasiswa_dosen(dosen: str, kelas_id: int | None = None,
             if nim in dilihat:
                 continue
             dilihat.add(nim)
-            nama = nama_mahasiswa(nim, path)
-            hasil.append(_ringkas_satu_mahasiswa(nim, nama, kelas, path))
+            nama_akun = nama_mahasiswa(nim, path)
+            hasil.append(_ringkas_satu_mahasiswa(
+                nim, nama_akun, kelas, path, nama_tampil=nama_akun))
     hasil.sort(key=lambda x: (x["nama"] or x["nim"]).lower())
     return hasil
 

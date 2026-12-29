@@ -17,6 +17,8 @@ tetap memakai **mode tamu "Coba tanpa akun"** yang menyimpan kode data di URL
 ├── db.py                     # koneksi & operasi SQLite (data akademik)
 ├── kelas.py                  # kelas bimbingan dosen wali + hak akses server
 ├── lampu.py                  # logika murni status Lampu Lalu Lintas
+├── bantuan.py                # murni: simulasi bantuan & data peta panas IP
+├── perwalian.py              # Meja Perwalian, simulasi, lembar, peta panas
 ├── dosen_page.py             # halaman sisi dosen + mahasiswa Kelas Bimbingan
 ├── excel_export.py           # ekspor rekap Excel
 ├── pdf_export.py             # ekspor rekap PDF
@@ -185,11 +187,48 @@ datamu dan kapan"*.
 6. **Pengaturan** — ambang peringatan per kelas dengan tombol
    *"Kembalikan ke bawaan"*.
 
+### Fitur dosen Tahap 2 (grup menu BIMBING)
+
+1. **Meja Perwalian** (dosen) & **Meja Perwalian** (mahasiswa)
+   - Mahasiswa: di halaman **Skenario Semester Depan** ada tombol
+     **"Kirim ke dosen wali"** yang mengirim rencana (daftar mata kuliah/SKS
+     dan target IP) sebagai satu kiriman bertanggal dengan catatan opsional.
+     Status kiriman dan balasan dosen terlihat di halaman itu, di menu
+     **Meja Perwalian** mahasiswa, dan di Beranda.
+     **Prasyarat:** mahasiswa harus berstatus aktif di kelas bimbingan.
+   - Dosen: daftar kiriman dengan filter **Menunggu / Disetujui / Perlu
+     revisi**; membuka kiriman menampilkan rencana dan ringkasan kondisi
+     akademik mahasiswa, lalu dosen memilih **Setujui** atau **Perlu revisi**
+     dengan komentar. Dosen **tidak dapat mengubah isi rencana** (hanya status
+     & komentar). Tabel baru: `kiriman_rencana`.
+   - Jejak akses: setiap pembukaan kiriman dicatat (`Meja Perwalian`).
+2. **Ruang Simulasi Bantuan**
+   - Dosen memilih mahasiswa lalu mencoba skenario "kalau mata kuliah X
+     menjadi nilai Y, bagaimana IP, IPK, dan predikatnya" memakai
+     `calc.py`. Simulasi hanya di memori tampilan: **tidak menulis apa pun**
+     ke data mahasiswa. Ada tombol **"Salin hasil sebagai saran"** untuk
+     menyisipkan hasil ke komentar perwalian atau catatan Lembar Bimbingan.
+   - Selalu tampil label **"Simulasi, tidak mengubah data mahasiswa"**.
+   - Jejak akses: `Ruang Simulasi Bantuan`.
+3. **Lembar Bimbingan**
+   - Ringkasan **satu halaman A4 (PDF)** per mahasiswa untuk dibawa ke
+     pertemuan: profil singkat, tren IP (tabel + grafik batang sederhana),
+     IPK, SKS lulus, status lampu beserta alasan, target vs capaian, syarat
+     lulus yang belum terpenuhi, dan kolom kosong catatan pertemuan. Memakai
+     `reportlab` (sama dengan menu Data); teks Indonesia tampil benar.
+   - Pembuatan lembar dicatat di jejak akses (`Lembar Bimbingan`).
+4. **Peta Panas IP**
+   - Kisi warna baris = mahasiswa aktif, kolom = semester, isi sel = IP
+     (angka tertulis di dalam sel + legenda). Baris diurutkan berdasarkan
+     **nama atau NIM, bukan IP**, supaya bukan peringkat. Sel kosong netral;
+     layar sempit memakai gulir horizontal. Hanya anggota aktif di kelas
+     dosen yang tampil; pembukaan peta dicatat di jejak akses (`Peta Panas IP`).
+
 ### Tabel database baru (terpisah dari tabel lama)
 
 Seluruh tabel kelas berada di database utama (`mygpa.db`, atau path
-`MYGPA_DB`): `kelas`, `keanggotaan`, `jejak_akses`, `ambang_peringatan`.
-Tabel lama tidak diubah.
+`MYGPA_DB`): `kelas`, `keanggotaan`, `jejak_akses`, `ambang_peringatan`,
+dan (Tahap 2) `kiriman_rencana`. Tabel lama tidak diubah.
 
 ### Data demo PALSU (hanya untuk uji lokal)
 
@@ -231,8 +270,11 @@ pytest -q
 Uji mencakup `tests/test_auth.py` (fungsi auth), `tests/test_auth_page.py`
 (AppTest halaman masuk/daftar, login, kunci 5×, mode tamu, pemisahan peran),
 `tests/test_dosen.py` (lampu, kode kelas, persetujuan, hak akses sisi server,
-jejak akses, minimal 5 anggota), dan `tests/test_dosen_page.py` (AppTest
-halaman dosen + menu mahasiswa Kelas Bimbingan).
+jejak akses, minimal 5 anggota), `tests/test_dosen_page.py` (AppTest
+halaman dosen + menu mahasiswa Kelas Bimbingan), `tests/test_dosen_tahap2.py`
+(Meja Perwalian, hak akses kiriman, simulasi tidak mengubah data, PDF lembar
+bimbingan 1 halaman, peta panas urut nama/NIM, jejak akses), dan
+`tests/test_dosen_tahap2_page.py` (AppTest halaman Tahap 2 + panel mahasiswa).
 
 ## Menu di sidebar (setelah login atau mode tamu)
 

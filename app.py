@@ -26,6 +26,7 @@ import db
 import dosen_page
 import excel_export
 import pdf_export
+import perwalian
 
 # Pastikan modul calc terbaru dipakai (di Streamlit Cloud, modul yang sudah
 # ter-cache kadang belum memuat fungsi baru setelah redeploy).
@@ -571,6 +572,23 @@ def hal_beranda() -> None:
         elif saran["halaman"] == "pengaturan":
             _tombol_menu("Buka Pengaturan", "⚙️ Pengaturan",
                          "beranda_ke_pengaturan")
+
+    if _peran_aktif == auth.PERAN_MAHASISWA and _id_aktif:
+        try:
+            terbaru = perwalian.kiriman_terbaru_mahasiswa(_id_aktif)
+        except Exception:
+            terbaru = None
+        if terbaru:
+            with st.container(border=True, key="beranda_kiriman_perwalian"):
+                st.markdown(
+                    f"**Rencana ke dosen wali:** "
+                    f"{terbaru.get('label_status')} · dikirim "
+                    f"{terbaru.get('waktu_tampil')}")
+                if terbaru.get("komentar_dosen"):
+                    st.caption(f"Balasan dosen: {terbaru['komentar_dosen']}")
+                if st.button("Lihat Meja Perwalian",
+                             key="beranda_ke_meja_perwalian"):
+                    st.switch_page(HALAMAN["📨 Meja Perwalian"])
 
     st.caption("Angka aturan mengikuti menu Pengaturan. Cek ulang ke BAAK UMS "
                "sebelum dipakai untuk keputusan.")
@@ -1454,6 +1472,84 @@ def hal_simulasi() -> None:
                "Data simulasi tidak disimpan ke database.")
 
 
+def _panel_kirim_rencana_ke_dosen(dosen_page_mod, calc_mod, db_mod,
+                                  perwalian_mod, skala, sks_depan,
+                                  ip_skenario) -> None:
+    """Panel 'Kirim ke dosen wali' di halaman Skenario Semester Depan."""
+    if _peran_aktif != auth.PERAN_MAHASISWA or not _id_aktif:
+        return
+    kelas_aktif = perwalian_mod.kelas_aktif_mahasiswa(_id_aktif)
+    st.divider()
+    st.subheader("Kirim ke dosen wali")
+    if not kelas_aktif:
+        st.info("Kamu belum berstatus aktif di kelas bimbingan. Bergabung "
+                "dulu lewat menu **Kelas Bimbingan** supaya rencana bisa "
+                "dikirim.")
+        return
+
+    daftar = db_mod.ambil_semua_data()
+    cum = calc_mod.ipk_kumulatif(daftar, skala)
+    ipk_proyeksi = None
+    if ip_skenario is not None and cum["ipk"] is not None:
+        ipk_proyeksi = calc_mod.ipk_setelah_semester_depan(
+            cum["ipk"], cum["total_sks"], sks_depan, ip_skenario)
+    ipk_terpakai = (ip_skenario if ip_skenario is not None
+                    else (3.50 if cum["ipk"] is not None else None))
+
+    # Rencana mata kuliah semester depan diambil dari menu Target Saya
+    # (tabel rencana_semester) bila sudah diisi; kalau kosong, pakai baris
+    # sederhana berisi SKS semester depan.
+    rencana_tersimpan = db_mod.ambil_rencana()
+    daftar_mk = []
+    if rencana_tersimpan:
+        for item in rencana_tersimpan:
+            daftar_mk.append({
+                "nama": item.get("nama_mk") or item.get("nama") or "",
+                "sks": item.get("sks") or 0,
+                "nilai_target": item.get("target_nilai")
+                or item.get("nilai") or "",
+            })
+    target_ip = float(ipk_terpakai) if ipk_terpakai is not None else None
+    sks_total = (sum(float(m["sks"] or 0) for m in daftar_mk)
+                 if daftar_mk else float(sks_depan))
+
+    pilihan_kelas = {
+        f"{k['nama']} · dosen {k['nama_dosen']}": k for k in kelas_aktif
+    }
+    label_kelas = st.selectbox("Kirim ke kelas", list(pilihan_kelas.keys()),
+                               key="skn_kelas_tujuan")
+    kelas_tujuan = pilihan_kelas[label_kelas]
+    catatan = st.text_area(
+        "Catatan untuk dosen wali (opsional)", key="skn_catatan_dosen",
+        placeholder="Contoh: saya berencana mengambil 20 SKS dan target IP "
+                    "3,50 semester depan.")
+    if st.button("📨 Kirim ke dosen wali", key="skn_kirim_rencana",
+                 type="primary"):
+        kirim = perwalian_mod.kirim_rencana(
+            _id_aktif, kelas_tujuan["id"], daftar_mk, sks_total, target_ip,
+            catatan, ipk_sekarang=cum["ipk"],
+            sks_sekarang=cum["total_sks"], ipk_proyeksi=ipk_proyeksi)
+        if kirim.get("ok"):
+            flash("sukses", "Rencana terkirim ke dosen wali. Lihat status "
+                            "dan balasannya di menu Meja Perwalian.")
+            st.rerun()
+        else:
+            st.error(kirim.get("pesan", "Gagal mengirim rencana."))
+
+    terbaru = perwalian_mod.kiriman_terbaru_mahasiswa(_id_aktif)
+    if terbaru:
+        st.markdown(
+            f"**Status kiriman terakhir:** {terbaru.get('label_status')} · "
+            f"{terbaru.get('waktu_tampil')} · kelas "
+            f"**{terbaru.get('kelas_nama')}** (dosen "
+            f"{terbaru.get('nama_dosen')})")
+        if terbaru.get("komentar_dosen"):
+            st.info(f"Balasan dosen: {terbaru['komentar_dosen']}")
+    st.caption("Kiriman disimpan bertanggal dan hanya terlihat oleh dosen "
+               "wali kelas tujuan. Kamu bisa melihat semuanya di menu "
+               "**Meja Perwalian**.")
+
+
 def hal_skenario() -> None:
     """Halaman Skenario Semester Depan."""
     st.title("📊 Skenario Semester Depan")
@@ -1472,6 +1568,8 @@ def hal_skenario() -> None:
 
     if cum["ipk"] is None or cum["total_sks"] <= 0:
         st.info("Belum ada data nilai")
+        _panel_kirim_rencana_ke_dosen(dosen_page, calc, db, perwalian, skala,
+                                      20, None)
         return
 
     st.subheader("Atur skenario")
@@ -1506,6 +1604,9 @@ def hal_skenario() -> None:
     st.caption("Baris 3.00, 3.50, dan 4.00 selalu ditampilkan; baris terakhir "
                "memakai IP skenario yang kamu isi. Semua angka 2 desimal. "
                "Data skenario tidak disimpan ke database.")
+
+    _panel_kirim_rencana_ke_dosen(dosen_page, calc, db, perwalian, skala,
+                                  sks_depan, ip_skenario)
 
 
 def hal_ulang_nilai() -> None:
@@ -2219,6 +2320,11 @@ def hal_kelas_bimbingan() -> None:
     dosen_page.hal_kelas_bimbingan(_id_aktif)
 
 
+def hal_meja_perwalian_mahasiswa() -> None:
+    """Menu mahasiswa 'Meja Perwalian' (status kiriman rencana)."""
+    dosen_page.hal_meja_perwalian_mahasiswa(_id_aktif)
+
+
 # Definisi halaman per grup. Kunci = label grup, nilai = list (judul, fungsi).
 GRUP_MENU = {
     "Utama": [
@@ -2240,6 +2346,7 @@ GRUP_MENU = {
     ],
     "Lainnya": [
         ("🏫 Kelas Bimbingan", hal_kelas_bimbingan),
+        ("📨 Meja Perwalian", hal_meja_perwalian_mahasiswa),
         ("🎓 Syarat Lulus UMS", hal_syarat_lulus),
         ("⚙️ Pengaturan", hal_pengaturan),
         ("💾 Data", hal_data),
@@ -2260,6 +2367,7 @@ SLUG_HALAMAN = {
     "🎯 Target Saya": "target-saya",
     "📊 Statistik Nilai": "statistik-nilai",
     "🏫 Kelas Bimbingan": "kelas-bimbingan",
+    "📨 Meja Perwalian": "meja-perwalian",
     "🎓 Syarat Lulus UMS": "syarat-lulus-ums",
     "⚙️ Pengaturan": "pengaturan",
     "💾 Data": "data",
@@ -2288,6 +2396,12 @@ GRUP_MENU_DOSEN = {
     "PANTAU": [
         ("🚦 Lampu Lalu Lintas", "lampu_lalu_lintas"),
     ],
+    "BIMBING": [
+        ("📨 Meja Perwalian", "meja_perwalian_dosen"),
+        ("🧪 Ruang Simulasi Bantuan", "ruang_simulasi_bantuan"),
+        ("📄 Lembar Bimbingan", "lembar_bimbingan"),
+        ("🗺️ Peta Panas IP", "peta_panas"),
+    ],
     "LAINNYA": [
         ("⚙️ Pengaturan", "pengaturan_dosen"),
     ],
@@ -2299,6 +2413,10 @@ SLUG_HALAMAN_DOSEN = {
     "🏫 Kelas Bimbingan": "kelas-bimbingan-dosen",
     "👥 Daftar Mahasiswa": "daftar-mahasiswa",
     "🚦 Lampu Lalu Lintas": "lampu-lalu-lintas",
+    "📨 Meja Perwalian": "meja-perwalian-dosen",
+    "🧪 Ruang Simulasi Bantuan": "ruang-simulasi-bantuan",
+    "📄 Lembar Bimbingan": "lembar-bimbingan",
+    "🗺️ Peta Panas IP": "peta-panas-ip",
     "⚙️ Pengaturan": "pengaturan-dosen",
 }
 
@@ -2331,6 +2449,26 @@ def _halaman_dosen_pengaturan() -> None:
     dosen_page.hal_pengaturan_dosen(_id_aktif)
 
 
+def _halaman_dosen_meja_perwalian() -> None:
+    dosen_page.hal_meja_perwalian_dosen(_id_aktif)
+
+
+def _halaman_dosen_simulasi_bantuan() -> None:
+    dosen_page.hal_ruang_simulasi_bantuan(_id_aktif)
+
+
+def _halaman_dosen_lembar_bimbingan() -> None:
+    dosen_page.hal_lembar_bimbingan(_id_aktif)
+
+
+def _halaman_dosen_peta_panas() -> None:
+    dosen_page.hal_peta_panas(_id_aktif)
+
+
+def _halaman_mhs_meja_perwalian() -> None:
+    dosen_page.hal_meja_perwalian_mahasiswa(_id_aktif)
+
+
 HALAMAN_DOSEN = {
     "beranda_dosen": st.Page(
         _halaman_dosen_beranda, title="🏠 Beranda Dosen",
@@ -2350,6 +2488,19 @@ HALAMAN_DOSEN = {
     "lampu_lalu_lintas": st.Page(
         _halaman_dosen_lampu, title="🚦 Lampu Lalu Lintas",
         url_path=SLUG_HALAMAN_DOSEN["🚦 Lampu Lalu Lintas"]),
+    "meja_perwalian_dosen": st.Page(
+        _halaman_dosen_meja_perwalian, title="📨 Meja Perwalian",
+        url_path=SLUG_HALAMAN_DOSEN["📨 Meja Perwalian"]),
+    "ruang_simulasi_bantuan": st.Page(
+        _halaman_dosen_simulasi_bantuan,
+        title="🧪 Ruang Simulasi Bantuan",
+        url_path=SLUG_HALAMAN_DOSEN["🧪 Ruang Simulasi Bantuan"]),
+    "lembar_bimbingan": st.Page(
+        _halaman_dosen_lembar_bimbingan, title="📄 Lembar Bimbingan",
+        url_path=SLUG_HALAMAN_DOSEN["📄 Lembar Bimbingan"]),
+    "peta_panas": st.Page(
+        _halaman_dosen_peta_panas, title="🗺️ Peta Panas IP",
+        url_path=SLUG_HALAMAN_DOSEN["🗺️ Peta Panas IP"]),
     "pengaturan_dosen": st.Page(
         _halaman_dosen_pengaturan, title="⚙️ Pengaturan",
         url_path=SLUG_HALAMAN_DOSEN["⚙️ Pengaturan"]),

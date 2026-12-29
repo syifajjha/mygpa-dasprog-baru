@@ -210,6 +210,25 @@ body:has(.st-key-dosen_shell) [data-testid="stSidebar"] .stButton > button[kind=
     color: #486581;
     font-size: 0.86rem;
 }}
+/* Peta Panas IP: layar sempit memakai gulir horizontal. */
+.st-key-dosen_peta_panas_gulir {{
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+}}
+.st-key-dosen_peta_panas_gulir [data-testid="stVegaLiteChart"],
+.st-key-dosen_peta_panas_gulir [data-testid="stArrowVegaLiteChart"] {{
+    min-width: 100%;
+}}
+@media (max-width: 768px) {{
+    .st-key-dosen_peta_panas_gulir {{
+        overflow-x: auto !important;
+    }}
+    .st-key-dosen_peta_panas_gulir canvas,
+    .st-key-dosen_peta_panas_gulir svg {{
+        min-width: 520px;
+    }}
+}}
 </style>"""
 
 
@@ -398,9 +417,10 @@ def hal_beranda_dosen(dosen: str, nama: str) -> None:
         return
 
     perhatian = kelas.perhatian_hari_ini(dosen)
+    kiriman_menunggu = perwalian.jumlah_menunggu_dosen(dosen)
 
     st.subheader("Perlu perhatian hari ini")
-    k1, k2, k3, k4 = st.columns(4)
+    k1, k2, k3, k4, k5 = st.columns(5)
     kartu = [
         (k1, "Status merah", perhatian["merah"], "#c62828",
          "Lihat Lampu Lalu Lintas", "dosen_ke_lampu"),
@@ -410,6 +430,8 @@ def hal_beranda_dosen(dosen: str, nama: str) -> None:
          "Buka Kelas Bimbingan", "dosen_ke_kelas"),
         (k4, "Belum mengisi data", perhatian["belum_ada_data"], "#5b6b7c",
          "Lihat Daftar Mahasiswa", "dosen_ke_daftar_belum"),
+        (k5, "Kiriman rencana", kiriman_menunggu, "#0d9488",
+         "Buka Meja Perwalian", "dosen_ke_meja_perwalian"),
     ]
     for kol, label, angka, warna, teks_tombol, kunci in kartu:
         with kol:
@@ -431,10 +453,24 @@ def hal_beranda_dosen(dosen: str, nama: str) -> None:
                     _ke_halaman("lampu_lalu_lintas")
                 elif "kelas" in kunci:
                     _ke_halaman("kelas_bimbingan_dosen")
+                elif kunci == "dosen_ke_meja_perwalian":
+                    _ke_halaman("meja_perwalian_dosen")
                 else:
                     st.session_state["dosen_filter_status"] = (
                         lampu.STATUS_BELUM)
                     _ke_halaman("daftar_mahasiswa")
+
+    if kiriman_menunggu:
+        st.divider()
+        st.subheader("Kiriman rencana menunggu balasan")
+        for k in perwalian.daftar_kiriman_dosen(
+                dosen, perwalian.STATUS_MENUNGGU)[:5]:
+            st.markdown(
+                f"- **{k.get('nama_mahasiswa')}** ({k.get('nim')}) · "
+                f"{k.get('kelas_nama')} · {k.get('waktu_tampil')}")
+        if st.button("Buka Meja Perwalian", key="dosen_beranda_buka_perwalian",
+                     type="secondary"):
+            _ke_halaman("meja_perwalian_dosen")
 
     st.divider()
     st.subheader("Kelas bimbinganmu")
@@ -992,3 +1028,503 @@ def hal_pengaturan_dosen(dosen: str) -> None:
         "< 2,75 atau IP turun 2 semester berturut-turut atau IPK tertinggal "
         ">= 0,50 dari target; selain itu hijau. Mahasiswa tanpa nilai "
         "berstatus 'Belum ada data'.")
+
+
+# ===========================================================================
+# TAHAP 2: MEJA PERWALIAN (SISI MAHASISWA & SISI DOSEN)
+# ===========================================================================
+import bantuan  # noqa: E402  (impor lokal untuk memudahkan uji)
+import perwalian  # noqa: E402
+
+KUNCI_SARAN_TEKS = "dosen_saran_teks"
+
+
+def _label_status_kiriman(status: str) -> str:
+    warna = {"menunggu": "#b26a00", "disetujui": "#1b7f3b",
+             "perlu_revisi": "#c62828"}
+    ikon = {"menunggu": "⏳", "disetujui": "✅", "perlu_revisi": "✏️"}
+    return (f"{ikon.get(status, '')} "
+            f"{perwalian.LABEL_STATUS.get(status, status)}")
+
+
+def hal_meja_perwalian_mahasiswa(nim: str) -> None:
+    """Menu mahasiswa 'Meja Perwalian': status kiriman rencana & balasan."""
+    st.title("📨 Meja Perwalian")
+    st.caption("Kirim rencana semester depan ke dosen wali dan lihat "
+               "balasannya di sini.")
+    daftar = perwalian.kiriman_mahasiswa(nim)
+    if not daftar:
+        st.info("Belum ada kiriman. Buka menu **Skenario Semester Depan**, "
+                "atur rencanamu, lalu tekan **Kirim ke dosen wali**.")
+        return
+
+    for item in daftar:
+        status = item.get("status", "menunggu")
+        with st.container(border=True, key=f"mhs_kiriman_{item['id']}"):
+            st.markdown(
+                f"**{item.get('kelas_nama', '-')}** · dosen wali "
+                f"**{item.get('nama_dosen', '-')}**  \n"
+                f"Dikirim: {item.get('waktu_tampil', '-')} · Status: "
+                f"**{_label_status_kiriman(status)}**")
+            rencana = item.get("rencana") or {}
+            sks = rencana.get("sks_total")
+            target = rencana.get("target_ip")
+            st.caption(
+                f"Target IP: {calc.format_angka(target, 2)} · "
+                f"Total SKS rencana: {float(sks or 0):g} · "
+                f"{len(rencana.get('mata_kuliah') or [])} mata kuliah")
+            if rencana.get("mata_kuliah"):
+                st.dataframe(pd.DataFrame([{
+                    "Mata kuliah": m.get("nama", ""),
+                    "SKS": f"{float(m.get('sks') or 0):g}",
+                    "Nilai target": m.get("nilai_target") or "-",
+                } for m in rencana["mata_kuliah"]]), hide_index=True,
+                    width="stretch")
+            if item.get("catatan_mahasiswa"):
+                st.markdown(f"**Catatanmu:** {item['catatan_mahasiswa']}")
+            if item.get("komentar_dosen"):
+                st.markdown(
+                    f"**Balasan dosen** "
+                    f"({item.get('waktu_balasan_tampil', '-')}): "
+                    f"{item['komentar_dosen']}")
+            elif status == "menunggu":
+                st.caption("Belum ada balasan dari dosen wali.")
+
+
+def _ringkas_kondisi_mahasiswa(data: dict) -> None:
+    """Ringkasan kondisi akademik mahasiswa untuk Meja Perwalian."""
+    k1, k2, k3 = st.columns(3)
+    k1.metric("IPK", calc.format_angka(data.get("ipk"), 2))
+    k2.metric("IP terakhir", calc.format_angka(data.get("ip_terakhir"), 2))
+    k3.metric("SKS lulus", f"{float(data.get('sks_lulus') or 0):g}")
+    status = data.get("status")
+    st.markdown(
+        f"**Status lampu:** {IKON_STATUS.get(status, '')} **{status}**")
+    for alasan in data.get("alasan") or []:
+        st.markdown(f"- {alasan}")
+    target = data.get("target_ipk")
+    if target is not None:
+        st.caption(
+            f"Target IPK: {calc.format_angka(target, 2)} · capaian: "
+            f"{calc.format_angka(data.get('ipk'), 2)}")
+    if data.get("syarat_belum"):
+        st.markdown("**Syarat lulus yang belum terpenuhi:**")
+        for teks in data["syarat_belum"]:
+            st.markdown(f"- {teks}")
+
+
+def hal_meja_perwalian_dosen(dosen: str) -> None:
+    """Menu dosen 'Meja Perwalian': daftar kiriman rencana mahasiswa."""
+    st.title("📨 Meja Perwalian")
+    st.caption("Kiriman rencana semester depan dari mahasiswa bimbinganmu. "
+               "Dosen hanya dapat menyetujui atau meminta revisi; isi rencana "
+               "tidak bisa diubah.")
+    catatan_resmi()
+    _tombol_kembali()
+
+    if not kelas.daftar_kelas(dosen):
+        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        return
+
+    opsi_filter = ["Semua", "Menunggu", "Disetujui", "Perlu revisi"]
+    peta_filter = {
+        "Semua": None,
+        "Menunggu": perwalian.STATUS_MENUNGGU,
+        "Disetujui": perwalian.STATUS_DISETUJUI,
+        "Perlu revisi": perwalian.STATUS_PERLU_REVISI,
+    }
+    pilihan_filter = st.selectbox(
+        "Filter status", opsi_filter, key="dosen_filter_kiriman")
+    daftar = perwalian.daftar_kiriman_dosen(
+        dosen, peta_filter.get(pilihan_filter))
+    semua = perwalian.daftar_kiriman_dosen(dosen)
+    jumlah = {status: sum(1 for k in semua if k.get("status") == status)
+              for status in perwalian.LABEL_STATUS}
+    st.caption(
+        f"Menunggu: {jumlah.get('menunggu', 0)} · "
+        f"Disetujui: {jumlah.get('disetujui', 0)} · "
+        f"Perlu revisi: {jumlah.get('perlu_revisi', 0)}")
+
+    if not daftar:
+        st.info("Belum ada kiriman rencana pada filter ini.")
+        return
+
+    df = pd.DataFrame([{
+        "Tanggal": k.get("waktu_tampil", "-"),
+        "Mahasiswa": k.get("nama_mahasiswa", "-"),
+        "NIM": k.get("nim", "-"),
+        "Kelas": k.get("kelas_nama", "-"),
+        "Target IP": calc.format_angka(
+            (k.get("rencana") or {}).get("target_ip"), 2),
+        "Status": k.get("label_status", "-"),
+    } for k in daftar])
+    st.dataframe(df, hide_index=True, width="stretch")
+
+    pilihan = {f"{k.get('nama_mahasiswa', '-')} — {k.get('nim')} — "
+               f"{k.get('waktu_tampil')}": k for k in daftar}
+    label = st.selectbox("Pilih kiriman", list(pilihan.keys()),
+                        key="dosen_pilih_kiriman")
+    kiriman_pilih = pilihan[label]
+
+    kiriman = perwalian.ambil_kiriman_untuk_dosen(
+        dosen, kiriman_pilih["id"], catat=True)
+    if kiriman is None:
+        st.error("Kamu tidak berhak melihat kiriman ini (mahasiswa tidak "
+                 "berstatus aktif di kelasmu).")
+        return
+    if kiriman.get("jejak_dicatat"):
+        st.caption("Pembukaan data ini dicatat di jejak akses mahasiswa.")
+
+    with st.container(border=True):
+        st.markdown(
+            f"### {kiriman.get('nama_mahasiswa', '-')} "
+            f"(`{kiriman.get('nim', '-')}`)")
+        st.caption(
+            f"Kelas: {kiriman.get('kelas_nama', '-')} · dikirim "
+            f"{kiriman.get('waktu_tampil', '-')} · status: "
+            f"**{kiriman.get('label_status', '-')}**")
+        rencana = kiriman.get("rencana") or {}
+        r1, r2, r3 = st.columns(3)
+        r1.metric("Target IP", calc.format_angka(
+            rencana.get("target_ip"), 2))
+        r2.metric("Total SKS rencana", f"{float(rencana.get('sks_total') or 0):g}")
+        r3.metric("IPK sekarang", calc.format_angka(
+            rencana.get("ipk_sekarang"), 2))
+        if rencana.get("mata_kuliah"):
+            st.markdown("**Rencana mata kuliah (tidak dapat diubah dosen):**")
+            st.dataframe(pd.DataFrame([{
+                "Mata kuliah": m.get("nama", ""),
+                "SKS": f"{float(m.get('sks') or 0):g}",
+                "Nilai target": m.get("nilai_target") or "-",
+            } for m in rencana["mata_kuliah"]]), hide_index=True,
+                width="stretch")
+        else:
+            st.caption("Rencana tidak memuat daftar mata kuliah.")
+        if rencana.get("ipk_proyeksi") is not None:
+            st.caption(f"Proyeksi IPK dari mahasiswa: "
+                       f"{calc.format_angka(rencana.get('ipk_proyeksi'), 2)}")
+        if kiriman.get("catatan_mahasiswa"):
+            st.markdown(f"**Catatan mahasiswa:** "
+                        f"{kiriman['catatan_mahasiswa']}")
+        if kiriman.get("komentar_dosen"):
+            st.markdown(
+                f"**Keputusan sebelumnya** "
+                f"({kiriman.get('waktu_balasan_tampil', '-')}): "
+                f"{kiriman['komentar_dosen']}")
+
+    # Ringkasan kondisi akademik mahasiswa (hanya baca; tercatat di server).
+    st.subheader("Ringkasan kondisi akademik")
+    data = kelas.data_mahasiswa_untuk_dosen(
+        dosen, kiriman["nim"], kiriman["kelas_id"], catat_detail=False)
+    if data is not None:
+        _ringkas_kondisi_mahasiswa(data)
+    else:
+        st.warning("Data mahasiswa tidak bisa dibuka saat ini.")
+
+    # Keputusan dosen: Setujui atau Perlu revisi (hanya status & komentar).
+    st.subheader("Keputusan untuk kiriman ini")
+    saran = st.session_state.get(KUNCI_SARAN_TEKS) or ""
+    if saran:
+        st.caption("Saran dari Ruang Simulasi Bantuan (opsional, bisa "
+                   "disunting):")
+    komentar = st.text_area(
+        "Komentar untuk mahasiswa", value=saran,
+        key="dosen_komentar_kiriman",
+        placeholder="Tulis komentar/saran untuk mahasiswa…")
+    k1, k2 = st.columns(2)
+    if k1.button("✅ Setujui", key="dosen_setujui_kiriman",
+                 type="primary", width="stretch"):
+        hasil = perwalian.putuskan_kiriman(
+            dosen, kiriman["id"], perwalian.STATUS_DISETUJUI, komentar)
+        if hasil.get("ok"):
+            st.session_state["flash"] = (
+                "sukses", "Kiriman disetujui.")
+            st.rerun()
+        else:
+            st.error(hasil.get("pesan", "Gagal menyimpan keputusan."))
+    if k2.button("✏️ Perlu revisi", key="dosen_revisi_kiriman",
+                 width="stretch"):
+        hasil = perwalian.putuskan_kiriman(
+            dosen, kiriman["id"], perwalian.STATUS_PERLU_REVISI, komentar)
+        if hasil.get("ok"):
+            st.session_state["flash"] = (
+                "peringatan", "Mahasiswa diminta merevisi rencananya.")
+            st.rerun()
+        else:
+            st.error(hasil.get("pesan", "Gagal menyimpan keputusan."))
+
+
+# ===========================================================================
+# TAHAP 2: RUANG SIMULASI BANTUAN (hanya baca; memori tampilan)
+# ===========================================================================
+def hal_ruang_simulasi_bantuan(dosen: str) -> None:
+    st.title("🧪 Ruang Simulasi Bantuan")
+    st.caption("Coba skenario perubahan nilai mahasiswa. Hasil simulasi hanya "
+               "ada di tampilan dan tidak pernah menulis ke data mahasiswa.")
+    catatan_resmi()
+    _tombol_kembali()
+
+    st.markdown(
+        f'<div class="dosen-catatan-resmi" style="background:#e6fffb;'
+        f'border-color:#b8ece5;border-left-color:{AKSEN_TEAL};color:#115e59;">'
+        f'🧪 <b>{bantuan.LABEL_SIMULASI}</b></div>',
+        unsafe_allow_html=True)
+
+    if not kelas.daftar_kelas(dosen):
+        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        return
+
+    kelas_id = _pilihan_kelas(dosen, "dosen_simulasi_kelas")
+    daftar = kelas.daftar_mahasiswa_dosen(dosen, kelas_id)
+    if not daftar:
+        st.info("Belum ada anggota aktif di kelas ini.")
+        return
+
+    opsi_mhs = {f"{m['nama']} — {m['nim']}": m for m in daftar}
+    label_mhs = st.selectbox("Pilih mahasiswa", list(opsi_mhs.keys()),
+                             key="dosen_simulasi_mahasiswa")
+    mhs = opsi_mhs[label_mhs]
+
+    paket = perwalian.data_simulasi_untuk_dosen(
+        dosen, mhs["nim"], catat=True)
+    if paket is None:
+        st.error("Kamu tidak berhak mengakses data mahasiswa ini.")
+        return
+    daftar_mk = paket["daftar_mk"]
+    if not daftar_mk:
+        st.info("Mahasiswa ini belum punya mata kuliah bernilai.")
+        return
+
+    skala = (paket["mahasiswa"].get("skala") or calc.SKALA_DEFAULT)
+    opsi_nilai_daftar = [h for h in calc.huruf_terurut(skala)]
+    opsi_mk = {
+        f"{m['nama']} ({m['semester']}) — nilai {m['nilai']}": m
+        for m in daftar_mk
+    }
+    c1, c2 = st.columns(2)
+    pilih_mk = c1.selectbox("Mata kuliah", list(opsi_mk.keys()),
+                            key="dosen_simulasi_mk")
+    mhs_mk = opsi_mk[pilih_mk]
+    nilai_awal_idx = (opsi_nilai_daftar.index(mhs_mk["nilai"])
+                      if mhs_mk["nilai"] in opsi_nilai_daftar else 0)
+    nilai_baru = c2.selectbox(
+        "Nilai baru", opsi_nilai_daftar, index=nilai_awal_idx,
+        key="dosen_simulasi_nilai",
+        format_func=lambda h: f"{h} ({skala[h]:.1f})")
+
+    kirim = st.button("Jalankan simulasi", key="dosen_jalankan_simulasi",
+                     type="primary")
+    if kirim or st.session_state.get("dosen_simulasi_aktif") == mhs["nim"]:
+        if kirim:
+            st.session_state["dosen_simulasi_aktif"] = mhs["nim"]
+            st.session_state["dosen_simulasi_hasil"] = {
+                "nim": mhs["nim"], "nama_mk": mhs_mk["nama"],
+                "nilai_baru": nilai_baru}
+        pilihan_simpan = st.session_state.get("dosen_simulasi_hasil") or {}
+        if pilihan_simpan.get("nim") == mhs["nim"]:
+            hasil = perwalian.jalankan_simulasi_untuk_dosen(
+                dosen, mhs["nim"], pilihan_simpan.get("nama_mk", ""),
+                pilihan_simpan.get("nilai_baru", ""))
+            if hasil is None:
+                st.error("Data mahasiswa tidak bisa diakses.")
+                return
+            st.markdown(
+                f"### {hasil.get('nama_mahasiswa')} — "
+                f"{hasil.get('nama_mk')} ({hasil.get('semester')})")
+            st.caption(
+                f"Nilai {hasil.get('nilai_lama')} → "
+                f"**{hasil.get('nilai_baru')}**")
+            h1, h2, h3, h4 = st.columns(4)
+            h1.metric("IP semester", calc.format_angka(
+                hasil.get("ip_baru"), 2),
+                delta=(None if hasil.get("selisih_ip") is None
+                       else calc.format_perubahan(hasil.get("selisih_ip"))))
+            h2.metric("IPK", calc.format_angka(hasil.get("ipk_baru"), 2),
+                      delta=(None if hasil.get("selisih_ipk") is None
+                             else calc.format_perubahan(
+                                 hasil.get("selisih_ipk"))))
+            h3.metric("Predikat", hasil.get("predikat_baru") or "-",
+                      delta=(None if hasil.get("predikat_awal") ==
+                             hasil.get("predikat_baru")
+                             else f"dari {hasil.get('predikat_awal')}"))
+            h4.metric("Target IPK", calc.format_angka(
+                hasil.get("target_ipk"), 2))
+            saran = hasil.get("saran_teks") or ""
+            st.text_area("Hasil simulasi (siap disalin)", value=saran,
+                         key="dosen_hasil_simulasi_teks", height=140)
+            if st.button("📋 Salin hasil sebagai saran",
+                         key="dosen_salin_saran", type="secondary"):
+                st.session_state[KUNCI_SARAN_TEKS] = saran
+                st.success("Hasil simulasi disimpan sebagai saran. Buka "
+                           "**Meja Perwalian** atau **Lembar Bimbingan** "
+                           "untuk memakainya.")
+            st.caption(f"🧪 {bantuan.LABEL_SIMULASI}. Data nilai mahasiswa "
+                       "tidak berubah.")
+
+
+# ===========================================================================
+# TAHAP 2: LEMBAR BIMBINGAN (PDF satu halaman A4)
+# ===========================================================================
+def hal_lembar_bimbingan(dosen: str) -> None:
+    st.title("📄 Lembar Bimbingan")
+    st.caption("Ringkasan satu halaman A4 per mahasiswa untuk dibawa ke "
+               "pertemuan perwalian. Pembuatan lembar dicatat di jejak akses "
+               "mahasiswa.")
+    catatan_resmi()
+    _tombol_kembali()
+
+    if not kelas.daftar_kelas(dosen):
+        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        return
+
+    kelas_id = _pilihan_kelas(dosen, "dosen_lembar_kelas")
+    daftar = kelas.daftar_mahasiswa_dosen(dosen, kelas_id)
+    if not daftar:
+        st.info("Belum ada anggota aktif di kelas ini.")
+        return
+
+    opsi_mhs = {f"{m['nama']} — {m['nim']}": m for m in daftar}
+    label_mhs = st.selectbox("Pilih mahasiswa", list(opsi_mhs.keys()),
+                             key="dosen_lembar_mahasiswa")
+    mhs = opsi_mhs[label_mhs]
+
+    saran = st.session_state.get(KUNCI_SARAN_TEKS) or ""
+    catatan_pertemuan = st.text_area(
+        "Catatan pertemuan (opsional)", value=saran,
+        key="dosen_catatan_pertemuan",
+        placeholder="Catatan singkat hasil pertemuan…")
+    siapkan = st.button("📄 Buat Lembar Bimbingan (PDF)",
+                        key="dosen_buat_lembar", type="primary")
+    if siapkan or st.session_state.get("dosen_lembar_nim") == mhs["nim"]:
+        if siapkan:
+            st.session_state["dosen_lembar_nim"] = mhs["nim"]
+        paket = perwalian.data_lembar_bimbingan(dosen, mhs["nim"])
+        if paket is None:
+            st.error("Kamu tidak berhak membuat lembar untuk mahasiswa ini.")
+            return
+        data = paket["data"]
+        st.caption("Ringkasan yang masuk ke lembar:")
+        _ringkas_kondisi_mahasiswa(data)
+        import pdf_export as _pdf
+        isi_pdf = _pdf.build_lembar_bimbingan_pdf(
+            profil=data.get("profil"),
+            mahasiswa={"nama": data["nama"], "nim": data["nim"],
+                       "kelas": data["kelas_nama"]},
+            pengaturan={"skala": data.get("skala") or calc.SKALA_DEFAULT},
+            semester=data.get("daftar_semester") or [],
+            status_lampu={"status": data.get("status"),
+                          "alasan": data.get("alasan") or []},
+            target_ipk=data.get("target_ipk"),
+            syarat_belum=data.get("syarat_belum") or [],
+            nama_dosen=paket.get("nama_dosen", ""),
+            catatan_pertemuan=catatan_pertemuan,
+        )
+        st.download_button(
+            "⬇️ Unduh Lembar Bimbingan (.pdf)",
+            data=isi_pdf,
+            file_name=f"lembar_bimbingan_{data['nim']}.pdf",
+            mime="application/pdf",
+            key="dosen_unduh_lembar",
+            width="stretch",
+        )
+        st.caption("Pembuatan lembar ini dicatat di jejak akses mahasiswa.")
+
+
+# ===========================================================================
+# TAHAP 2: PETA PANAS IP
+# ===========================================================================
+def hal_peta_panas(dosen: str) -> None:
+    st.title("🗺️ Peta Panas IP")
+    st.caption("Kisi warna IP per semester. Baris diurutkan berdasarkan nama "
+               "atau NIM (bukan IP) supaya bukan peringkat. Angka IP tertulis "
+               "di dalam sel agar terbaca tanpa warna.")
+    catatan_resmi()
+    _tombol_kembali()
+
+    if not kelas.daftar_kelas(dosen):
+        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        return
+
+    c1, c2 = st.columns(2)
+    kelas_id = _pilihan_kelas(dosen, "dosen_panas_kelas")
+    urutkan = c1.selectbox(
+        "Urutkan baris", ["Nama", "NIM"], key="dosen_panas_urut")
+    peta = perwalian.data_peta_panas_dosen(
+        dosen, kelas_id, urutkan=("nim" if urutkan == "NIM" else "nama"),
+        catat=True)
+    if not peta["baris"]:
+        st.info("Belum ada anggota aktif di kelas ini.")
+        return
+
+    # Legenda warna.
+    legenda_html = "".join(
+        f'<span class="dosen-legenda-item">'
+        f'<span style="display:inline-block;width:12px;height:12px;'
+        f'border-radius:3px;background:{l["warna"]};'
+        f'border:1px solid #cbd5e1;"></span>{l["label"]}</span>'
+        for l in bantuan.legenda_peta_panas())
+    st.markdown(f'<div class="dosen-legenda">{legenda_html}</div>',
+                unsafe_allow_html=True)
+
+    # Data bagi Altair: baris (nama/NIM) x semester x IP + teks angka.
+    baris_data = []
+    for b in peta["baris"]:
+        for sem in peta["kolom"]:
+            ip = b["nilai"].get(sem)
+            baris_data.append({
+                "Mahasiswa": f"{b['nama']} ({b['nim']})",
+                "NIM": b["nim"],
+                "Semester": sem,
+                "IP": ip,
+                "Label": bantuan.panjang_format_sel(ip),
+            })
+    if not baris_data:
+        st.info("Belum ada data semester untuk peta panas.")
+        return
+    df = pd.DataFrame(baris_data)
+    urutan_baris = [f"{b['nama']} ({b['nim']})" for b in peta["baris"]]
+    skala_warna = alt.Scale(
+        domain=[0, 2.0, 2.75, 3.5, 4.0],
+        range=["#f6c9c9", "#fde3b3", "#c9ecd2", "#7fd3a3", "#3fa66f"],
+        clamp=True,
+    )
+    dasar = alt.Chart(df).encode(
+        y=alt.Y("Mahasiswa:N", sort=urutan_baris, title="Mahasiswa",
+                axis=alt.Axis(labelLimit=220)),
+        x=alt.X("Semester:N", sort=peta["kolom"], title="Semester"),
+    )
+    kotak = dasar.mark_rect(stroke="#ffffff", strokeWidth=1).encode(
+        color=alt.condition(
+            alt.datum.IP != None,  # noqa: E711
+            alt.Color("IP:Q", scale=skala_warna,
+                      legend=alt.Legend(title="IP (rendah→tinggi)")),
+            alt.value("#e9eef5")),
+        tooltip=["Mahasiswa", "Semester", "Label"],
+    )
+    teks = dasar.mark_text(fontSize=12, fontWeight="bold").encode(
+        text=alt.Text("Label:N"),
+        color=alt.condition(
+            alt.datum.IP != None, alt.value("#102a43"),
+            alt.value("#5b6b7c")),  # noqa: E711
+    )
+    grafik = (kotak + teks).properties(
+        height=max(240, 34 * len(urutan_baris)),
+        width=max(420, 115 * len(peta["kolom"])),
+    )
+    with st.container(key="dosen_peta_panas_gulir"):
+        st.altair_chart(grafik, width="stretch")
+    # Tabel teks pendamping (cadangan agar tetap terbaca di layar sempit).
+    with st.expander("Lihat tabel IP (teks)"):
+        baris_tabel = []
+        for b in peta["baris"]:
+            baris_tabel.append({
+                "NIM": b["nim"],
+                "Nama": b["nama"],
+                **{sem: bantuan.panjang_format_sel(b["nilai"].get(sem))
+                   for sem in peta["kolom"]},
+            })
+        st.dataframe(pd.DataFrame(baris_tabel), hide_index=True,
+                     width="stretch")
+    st.caption("Sel kosong berwarna netral. Layar sempit dapat digulir "
+               "horizontal. Pembukaan peta ini dicatat di jejak akses "
+               "masing-masing mahasiswa.")
