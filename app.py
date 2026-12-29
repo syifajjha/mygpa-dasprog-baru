@@ -25,8 +25,10 @@ import calc
 import db
 import dosen_page
 import excel_export
+import jalur
 import pdf_export
 import perwalian
+import tindak
 
 # Pastikan modul calc terbaru dipakai (di Streamlit Cloud, modul yang sudah
 # ter-cache kadang belum memuat fungsi baru setelah redeploy).
@@ -574,6 +576,7 @@ def hal_beranda() -> None:
                          "beranda_ke_pengaturan")
 
     if _peran_aktif == auth.PERAN_MAHASISWA and _id_aktif:
+        dosen_page.panel_pengumuman_mahasiswa(_id_aktif)
         try:
             terbaru = perwalian.kiriman_terbaru_mahasiswa(_id_aktif)
         except Exception:
@@ -2395,14 +2398,20 @@ GRUP_MENU_DOSEN = {
     ],
     "PANTAU": [
         ("🚦 Lampu Lalu Lintas", "lampu_lalu_lintas"),
+        ("🎓 Jalur Lulus", "jalur_lulus"),
+        ("📉 Mata Kuliah Penghambat", "penghambat"),
     ],
     "BIMBING": [
         ("📨 Meja Perwalian", "meja_perwalian_dosen"),
         ("🧪 Ruang Simulasi Bantuan", "ruang_simulasi_bantuan"),
         ("📄 Lembar Bimbingan", "lembar_bimbingan"),
         ("🗺️ Peta Panas IP", "peta_panas"),
+        ("📝 Catatan & Tindak Lanjut", "catatan_tindak_lanjut"),
     ],
     "LAINNYA": [
+        ("📢 Pengumuman", "pengumuman_dosen"),
+        ("🕵️ Jejak Akses", "jejak_akses_dosen"),
+        ("📦 Ekspor", "ekspor_dosen"),
         ("⚙️ Pengaturan", "pengaturan_dosen"),
     ],
 }
@@ -2413,10 +2422,16 @@ SLUG_HALAMAN_DOSEN = {
     "🏫 Kelas Bimbingan": "kelas-bimbingan-dosen",
     "👥 Daftar Mahasiswa": "daftar-mahasiswa",
     "🚦 Lampu Lalu Lintas": "lampu-lalu-lintas",
+    "🎓 Jalur Lulus": "jalur-lulus",
+    "📉 Mata Kuliah Penghambat": "mata-kuliah-penghambat",
     "📨 Meja Perwalian": "meja-perwalian-dosen",
     "🧪 Ruang Simulasi Bantuan": "ruang-simulasi-bantuan",
     "📄 Lembar Bimbingan": "lembar-bimbingan",
     "🗺️ Peta Panas IP": "peta-panas-ip",
+    "📝 Catatan & Tindak Lanjut": "catatan-tindak-lanjut",
+    "📢 Pengumuman": "pengumuman-dosen",
+    "🕵️ Jejak Akses": "jejak-akses-dosen",
+    "📦 Ekspor": "ekspor-dosen",
     "⚙️ Pengaturan": "pengaturan-dosen",
 }
 
@@ -2469,6 +2484,30 @@ def _halaman_mhs_meja_perwalian() -> None:
     dosen_page.hal_meja_perwalian_mahasiswa(_id_aktif)
 
 
+def _halaman_dosen_jalur() -> None:
+    dosen_page.hal_jalur_lulus(_id_aktif)
+
+
+def _halaman_dosen_penghambat() -> None:
+    dosen_page.hal_penghambat(_id_aktif)
+
+
+def _halaman_dosen_catatan() -> None:
+    dosen_page.hal_catatan_tindak_lanjut(_id_aktif)
+
+
+def _halaman_dosen_pengumuman() -> None:
+    dosen_page.hal_pengumuman_dosen(_id_aktif)
+
+
+def _halaman_dosen_jejak() -> None:
+    dosen_page.hal_jejak_akses_dosen(_id_aktif)
+
+
+def _halaman_dosen_ekspor() -> None:
+    dosen_page.hal_ekspor_dosen(_id_aktif)
+
+
 HALAMAN_DOSEN = {
     "beranda_dosen": st.Page(
         _halaman_dosen_beranda, title="🏠 Beranda Dosen",
@@ -2501,6 +2540,24 @@ HALAMAN_DOSEN = {
     "peta_panas": st.Page(
         _halaman_dosen_peta_panas, title="🗺️ Peta Panas IP",
         url_path=SLUG_HALAMAN_DOSEN["🗺️ Peta Panas IP"]),
+    "jalur_lulus": st.Page(
+        _halaman_dosen_jalur, title="🎓 Jalur Lulus",
+        url_path=SLUG_HALAMAN_DOSEN["🎓 Jalur Lulus"]),
+    "penghambat": st.Page(
+        _halaman_dosen_penghambat, title="📉 Mata Kuliah Penghambat",
+        url_path=SLUG_HALAMAN_DOSEN["📉 Mata Kuliah Penghambat"]),
+    "catatan_tindak_lanjut": st.Page(
+        _halaman_dosen_catatan, title="📝 Catatan & Tindak Lanjut",
+        url_path=SLUG_HALAMAN_DOSEN["📝 Catatan & Tindak Lanjut"]),
+    "pengumuman_dosen": st.Page(
+        _halaman_dosen_pengumuman, title="📢 Pengumuman",
+        url_path=SLUG_HALAMAN_DOSEN["📢 Pengumuman"]),
+    "jejak_akses_dosen": st.Page(
+        _halaman_dosen_jejak, title="🕵️ Jejak Akses",
+        url_path=SLUG_HALAMAN_DOSEN["🕵️ Jejak Akses"]),
+    "ekspor_dosen": st.Page(
+        _halaman_dosen_ekspor, title="📦 Ekspor",
+        url_path=SLUG_HALAMAN_DOSEN["📦 Ekspor"]),
     "pengaturan_dosen": st.Page(
         _halaman_dosen_pengaturan, title="⚙️ Pengaturan",
         url_path=SLUG_HALAMAN_DOSEN["⚙️ Pengaturan"]),
@@ -2576,6 +2633,39 @@ if not st.session_state.get(KUNCI_PENGGUNA):
 _pengguna_aktif = dict(st.session_state[KUNCI_PENGGUNA])
 _peran_aktif = _pengguna_aktif.get("peran")
 _id_aktif = str(_pengguna_aktif.get("id") or "")
+
+# PENGUATAN GERBANG URL: mahasiswa/tamu yang mencoba membuka URL halaman
+# dosen apa pun (mis. /jalur-lulus, /ekspor-dosen, /detail-mahasiswa)
+# dikembalikan ke Beranda mahasiswa. Semua halaman dosen hanya didaftarkan
+# pada navigasi dosen setelah peran diverifikasi.
+def _jalur_url_sekarang() -> str:
+    """Path URL halaman yang sedang dibuka (aman di AppTest & browser)."""
+    try:
+        from urllib.parse import urlparse
+        url = str(st.context.url or "")
+        if url:
+            bagian = urlparse(url)
+            jalur = bagian.path or ""
+            # URL Streamlit berbentuk /<url_path> atau /~/+/<url_path>.
+            jalur = jalur.replace("/~/+/", "/").replace("/~/", "/")
+            return jalur.strip("/").lower()
+    except Exception:
+        pass
+    return ""
+
+
+_URL_DOSEN = (set(SLUG_HALAMAN_DOSEN.values())
+              | {"detail-mahasiswa", "detail-mahasiswa-dosen"})
+_lintasan_url = _jalur_url_sekarang()
+# Redirect cukup sekali per URL (mencegah loop bila URL tidak berubah,
+# misalnya di AppTest).
+_kunci_redirect = f"_url_dosen_ditolak:{_lintasan_url}"
+if (_peran_aktif != auth.PERAN_DOSEN and _lintasan_url in _URL_DOSEN
+        and not st.session_state.get(_kunci_redirect)):
+    st.session_state[_kunci_redirect] = True
+    st.session_state["flash"] = (
+        "peringatan", "Halaman dosen tidak bisa dibuka dari akun ini.")
+    st.switch_page(HALAMAN["🏠 Beranda"])
 if _peran_aktif == auth.PERAN_TAMU:
     _id_aktif = auth_page.pastikan_kode_tamu()
 
@@ -2614,6 +2704,7 @@ def tampilkan_identitas_sidebar() -> None:
 if _peran_aktif == auth.PERAN_DOSEN:
     with st.container(key="dosen_shell"):
         dosen_page.pasang_gaya_dosen()
+        dosen_page.pasang_css_hp()
         tampilkan_identitas_sidebar()
         if os.path.exists(SIDEBAR_LOGO_UMS):
             st.sidebar.image(SIDEBAR_LOGO_UMS, width="stretch")
@@ -2647,6 +2738,9 @@ if _peran_aktif == auth.PERAN_DOSEN:
         }
         peta_navigasi_dosen["KELAS"].append(
             HALAMAN_DOSEN["detail_mahasiswa"])
+        # Navigasi dosen hanya memuat halaman dosen. Bila dosen membuka URL
+        # halaman mahasiswa, Streamlit otomatis menampilkan halaman default
+        # Beranda Dosen (halaman mahasiswa tidak terdaftar di sini).
         halaman_dosen = st.navigation(
             peta_navigasi_dosen,
             position="hidden",

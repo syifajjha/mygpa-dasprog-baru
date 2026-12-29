@@ -19,7 +19,9 @@ tetap memakai **mode tamu "Coba tanpa akun"** yang menyimpan kode data di URL
 ├── lampu.py                  # logika murni status Lampu Lalu Lintas
 ├── bantuan.py                # murni: simulasi bantuan & data peta panas IP
 ├── perwalian.py              # Meja Perwalian, simulasi, lembar, peta panas
-├── dosen_page.py             # halaman sisi dosen + mahasiswa Kelas Bimbingan
+├── jalur.py                  # murni: Jalur Lulus & Mata Kuliah Penghambat
+├── tindak.py                 # catatan, tindak lanjut, pengumuman, ekspor
+├── dosen_page.py             # halaman sisi dosen + halaman mahasiswa terkait
 ├── excel_export.py           # ekspor rekap Excel
 ├── pdf_export.py             # ekspor rekap PDF
 ├── tools/
@@ -92,6 +94,26 @@ tetap memakai **mode tamu "Coba tanpa akun"** yang menyimpan kode data di URL
 - Sidebar menampilkan nama, peran, dan tombol **Keluar**.
 - Sisi **dosen** saat ini berisi Tahap 1 dasbor dosen wali (lihat bagian
   di bawah).
+
+### Panduan singkat: akun dosen & kelas bimbingan
+
+1. **Isi kode undangan** di `.streamlit/secrets.toml` (lokal) atau
+   **Settings → Secrets** (Streamlit Cloud):
+   `KODE_UNDANGAN_DOSEN = "kode-rahasiamu"`. Tanpa ini pendaftaran dosen
+   nonaktif.
+2. **Dosen mendaftar** di halaman masuk/daftar: pilih peran **Dosen**, isi
+   nama, username, password, dan **kode undangan dosen**. Simpan kode
+   pemulihan yang tampil sekali.
+3. **Dosen membuat kelas** di menu **Kelas Bimbingan** (nama + tahun ajaran).
+   Aplikasi memberi kode kelas 6 karakter kapital/angka tanpa huruf ambigu.
+   Kode bisa dibuat ulang; pendaftaran bisa dibuka/tutup.
+4. **Mahasiswa bergabung** lewat menu **Kelas Bimbingan**: masukkan kode
+   kelas, baca penjelasan data yang dibagikan, centang persetujuan, kirim.
+5. **Dosen menyetujui** permintaan bergabung. Hanya setelah berstatus
+   **aktif** data mahasiswa bisa dilihat dosen. Mahasiswa bisa **keluar**
+   kapan saja dan dosen langsung tidak bisa melihat datanya.
+6. Semua pembukaan data mahasiswa oleh dosen dicatat di **Jejak Akses** dan
+   bisa dilihat mahasiswa di menu **Kelas Bimbingan**.
 
 ### Kode undangan dosen
 
@@ -224,11 +246,54 @@ datamu dan kapan"*.
      layar sempit memakai gulir horizontal. Hanya anggota aktif di kelas
      dosen yang tampil; pembukaan peta dicatat di jejak akses (`Peta Panas IP`).
 
+### Fitur dosen Tahap 3
+
+1. **Jalur Lulus** (grup **PANTAU**) — perkiraan kelulusan tepat waktu dari
+   kecepatan SKS per semester dan syarat lulus UMS yang tersimpan, memakai
+   fungsi `calc.py` (`total_sks_lulus`, `cek_syarat_akademik`,
+   `jumlah_semester_ditempuh`). Menampilkan estimasi semester lulus, SKS
+   yang masih kurang, syarat yang belum terpenuhi, kategori **Di jalur /
+   Perlu dipercepat / Berisiko / Belum ada data**, beserta alasan tertulis.
+   Ada catatan bahwa ini **perkiraan, bukan keputusan**.
+2. **Mata Kuliah Penghambat** (grup **PANTAU**) — agregat mata kuliah yang
+   paling banyak bernilai D/E atau diulang di kelas. **Angka agregat tanpa
+   nama mahasiswa.** Hanya tampil jika mahasiswa yang punya data nilai
+   minimal **5** per kelas, dan satu mata kuliah hanya tampil jika diambil
+   minimal **3** mahasiswa berbeda.
+3. **Catatan dan Tindak Lanjut** (grup **BIMBING**) — catatan pertemuan per
+   mahasiswa (tanggal, isi, jenis) yang hanya terlihat oleh dosen yang
+   menulisnya; tindak lanjut berstatus **Belum / Proses / Selesai** dengan
+   tenggat opsional. Ada bagian "Tindak lanjut yang belum selesai" di
+   Beranda Dosen.
+4. **Pengumuman** (grup **LAINNYA**) — pesan satu arah dari dosen ke seluruh
+   anggota aktif kelas (judul, isi, tanggal berlaku). Muncul di Beranda
+   mahasiswa sebagai kartu yang dapat ditutup; tidak ada balasan/obrolan.
+5. **Jejak Akses** (grup **LAINNYA**) — tabel milik dosen tentang halaman
+   data mahasiswa yang ia buka (waktu, mahasiswa, halaman) dengan filter
+   tanggal. Memakai tabel `jejak_akses` yang sama dengan tampilan mahasiswa
+   *"Siapa yang membuka datamu"*.
+6. **Ekspor** (grup **LAINNYA**) — rekap kelas Excel (`.xlsx`) dengan sheet
+   **Daftar** (nama, NIM, IPK, IP terakhir, SKS lulus, status lampu),
+   **Per Semester** (IP tiap semester), dan **Tindak Lanjut**, serta rekap
+   PDF satu dokumen. **Tanpa peringkat.** Ekspor mencatat jejak akses dan
+   menampilkan peringatan: *"File ini berisi data pribadi mahasiswa, simpan
+   dan bagikan dengan hati-hati."*
+
+### Pemeriksaan akses & tampilan HP
+
+- Semua pengambil data memeriksa keanggotaan **aktif** di kelas milik dosen
+  di sisi server (`kelas.py`, `perwalian.py`, `tindak.py`), bukan sekadar
+  menyembunyikan menu. Mahasiswa/tamu yang membuka URL halaman dosen
+  dikembalikan ke Beranda mahasiswa.
+- Menu dosen memakai CSS responsif: di layar HP kartu, tombol, dan tabel
+  dapat membungkus/digulir tanpa terpotong.
+
 ### Tabel database baru (terpisah dari tabel lama)
 
 Seluruh tabel kelas berada di database utama (`mygpa.db`, atau path
 `MYGPA_DB`): `kelas`, `keanggotaan`, `jejak_akses`, `ambang_peringatan`,
-dan (Tahap 2) `kiriman_rencana`. Tabel lama tidak diubah.
+`kiriman_rencana` (Tahap 2), serta (Tahap 3) `catatan_bimbingan`,
+`tindak_lanjut`, `pengumuman`, `pengumuman_tutup`. Tabel lama tidak diubah.
 
 ### Data demo PALSU (hanya untuk uji lokal)
 
@@ -274,7 +339,12 @@ jejak akses, minimal 5 anggota), `tests/test_dosen_page.py` (AppTest
 halaman dosen + menu mahasiswa Kelas Bimbingan), `tests/test_dosen_tahap2.py`
 (Meja Perwalian, hak akses kiriman, simulasi tidak mengubah data, PDF lembar
 bimbingan 1 halaman, peta panas urut nama/NIM, jejak akses), dan
-`tests/test_dosen_tahap2_page.py` (AppTest halaman Tahap 2 + panel mahasiswa).
+`tests/test_dosen_tahap2_page.py` (AppTest halaman Tahap 2 + panel mahasiswa),
+`tests/test_dosen_tahap3.py` (Jalur Lulus, ambang agregat 5 & 3, catatan
+hanya dosen penulis, tindak lanjut, pengumuman hanya anggota aktif, jejak
+akses filter tanggal, ekspor Excel/PDF valid tanpa peringkat), dan
+`tests/test_dosen_tahap3_page.py` (AppTest Tahap 3 + kartu pengumuman
+mahasiswa + gerbang URL).
 
 ## Menu di sidebar (setelah login atau mode tamu)
 

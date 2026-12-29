@@ -233,3 +233,133 @@ def build_rekap_excel(profil: dict | None, pengaturan: dict | None,
                       semester: list[dict] | None) -> bytes:
     """Alias dari build_excel_rekap."""
     return build_excel_rekap(profil, pengaturan, semester)
+
+
+# ---------------------------------------------------------------------------
+# REKAP KELAS DOSEN WALI (Tahap 3)
+# Sheet: Daftar, Per Semester, Tindak Lanjut. TANPA PERINGKAT.
+# ---------------------------------------------------------------------------
+_WARNA_TEAL = "0D9488"
+
+
+def _gaya_header_warna(ws, jumlah_kolom: int, warna: str) -> None:
+    fill = PatternFill(fill_type="solid", fgColor=warna)
+    for kolom in range(1, jumlah_kolom + 1):
+        sel = ws.cell(row=1, column=kolom)
+        sel.font = _FONT_HEADER
+        sel.fill = fill
+        sel.border = _BORDER
+        sel.alignment = _RATA_TENGAH
+    ws.freeze_panes = "A2"
+
+
+def _buat_sheet_daftar(ws, daftar_mahasiswa: list[dict],
+                       desimal: int) -> None:
+    ws.title = "Daftar"
+    ws.append(["Nama", "NIM", "IPK", "IP Terakhir", "SKS Lulus",
+               "Status Lampu"])
+    _gaya_header_warna(ws, 6, _WARNA_TEAL)
+
+    for m in daftar_mahasiswa or []:
+        ws.append([
+            str(m.get("nama") or "-"),
+            str(m.get("nim") or "-"),
+            _angka(m.get("ipk"), desimal),
+            _angka(m.get("ip_terakhir"), desimal),
+            calc.sks_valid(m.get("sks_lulus")),
+            str(m.get("status") or "-"),
+        ])
+        baris = ws.max_row
+        for kolom in (3, 4):
+            if isinstance(ws.cell(row=baris, column=kolom).value,
+                          (int, float)):
+                ws.cell(row=baris, column=kolom).number_format = (
+                    _format_angka(desimal))
+        ws.cell(row=baris, column=5).number_format = "0.##"
+
+    if not daftar_mahasiswa:
+        ws.append([TEKS_KOSONG, "", "", "", "", ""])
+    _gaya_data(ws)
+    _rapikan_kolom(ws)
+
+
+def _buat_sheet_per_semester(ws, daftar_mahasiswa: list[dict],
+                             per_semester: dict[str, dict],
+                             desimal: int) -> None:
+    """Baris = nama mahasiswa (urut nama), kolom = semester, isi = IP.
+
+    Sengaja tanpa kolom IPK akhir/peringkat; IP per semester apa adanya.
+    """
+    ws.title = "Per Semester"
+    urut = []
+    for m in daftar_mahasiswa or []:
+        for r in m.get("rekap") or []:
+            nama_sem = str(r.get("nama") or "").strip()
+            if nama_sem and nama_sem not in urut:
+                urut.append(nama_sem)
+    ws.append(["Nama", "NIM"] + urut)
+    _gaya_header_warna(ws, 2 + len(urut), _WARNA_TEAL)
+
+    mahasiswa_urut = sorted(daftar_mahasiswa or [],
+                            key=lambda m: (str(m.get("nama") or "").lower(),
+                                           str(m.get("nim") or "")))
+    for m in mahasiswa_urut:
+        baris_vals = [str(m.get("nama") or "-"), str(m.get("nim") or "-")]
+        rekap_ku = {str(r.get("nama") or "").strip(): r.get("ip")
+                    for r in (m.get("rekap") or [])}
+        for s in urut:
+            ip = rekap_ku.get(s)
+            baris_vals.append(_angka(ip, desimal) if ip is not None else "-")
+        ws.append(baris_vals)
+        baris = ws.max_row
+        for kolom in range(3, 3 + len(urut)):
+            if isinstance(ws.cell(row=baris, column=kolom).value,
+                          (int, float)):
+                ws.cell(row=baris, column=kolom).number_format = (
+                    _format_angka(desimal))
+
+    if not daftar_mahasiswa:
+        ws.append([TEKS_KOSONG, ""] + urut)
+    _gaya_data(ws)
+    _rapikan_kolom(ws)
+
+
+def _buat_sheet_tindak_lanjut(ws, tindak_lanjut: list[dict]) -> None:
+    ws.title = "Tindak Lanjut"
+    ws.append(["Tanggal", "Mahasiswa", "NIM", "Isi Tindak Lanjut",
+               "Status", "Tenggat"])
+    _gaya_header_warna(ws, 6, _WARNA_TEAL)
+
+    for t in tindak_lanjut or []:
+        tanggal = str(t.get("dibuat") or "")
+        ws.append([
+            tanggal[:10] if tanggal else "-",
+            str(t.get("nama_mahasiswa") or "-"),
+            str(t.get("nim") or "-"),
+            str(t.get("isi") or "-"),
+            str(t.get("status") or "-"),
+            str(t.get("tenggat") or "-") or "-",
+        ])
+    if not tindak_lanjut:
+        ws.append([TEKS_KOSONG, "", "", "", "", ""])
+    _gaya_data(ws)
+    _rapikan_kolom(ws)
+
+
+def build_rekap_kelas_excel(daftar_mahasiswa: list[dict] | None,
+                            per_semester: dict | None,
+                            tindak_lanjut: list[dict] | None,
+                            nama_kelas: str = "", nama_dosen: str = "",
+                            desimal: int = 2) -> bytes:
+    """Membuat rekap kelas Excel (.xlsx) tiga sheet: Daftar, Per Semester,
+    Tindak Lanjut. Tidak memuat peringkat."""
+    wb = Workbook()
+    _buat_sheet_daftar(wb.active, list(daftar_mahasiswa or []), desimal)
+    _buat_sheet_per_semester(wb.create_sheet("Per Semester"),
+                             list(daftar_mahasiswa or []),
+                             per_semester or {}, desimal)
+    _buat_sheet_tindak_lanjut(wb.create_sheet("Tindak Lanjut"),
+                              list(tindak_lanjut or []))
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()

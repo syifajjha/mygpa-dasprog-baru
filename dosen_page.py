@@ -418,9 +418,10 @@ def hal_beranda_dosen(dosen: str, nama: str) -> None:
 
     perhatian = kelas.perhatian_hari_ini(dosen)
     kiriman_menunggu = perwalian.jumlah_menunggu_dosen(dosen)
+    tindak_belum = tindak.jumlah_tindak_belum_selesai(dosen)
 
     st.subheader("Perlu perhatian hari ini")
-    k1, k2, k3, k4, k5 = st.columns(5)
+    k1, k2, k3, k4, k5, k6 = st.columns(6)
     kartu = [
         (k1, "Status merah", perhatian["merah"], "#c62828",
          "Lihat Lampu Lalu Lintas", "dosen_ke_lampu"),
@@ -432,6 +433,8 @@ def hal_beranda_dosen(dosen: str, nama: str) -> None:
          "Lihat Daftar Mahasiswa", "dosen_ke_daftar_belum"),
         (k5, "Kiriman rencana", kiriman_menunggu, "#0d9488",
          "Buka Meja Perwalian", "dosen_ke_meja_perwalian"),
+        (k6, "Tindak lanjut belum selesai", tindak_belum, "#b26a00",
+         "Buka Catatan & Tindak Lanjut", "dosen_ke_tindak"),
     ]
     for kol, label, angka, warna, teks_tombol, kunci in kartu:
         with kol:
@@ -455,10 +458,28 @@ def hal_beranda_dosen(dosen: str, nama: str) -> None:
                     _ke_halaman("kelas_bimbingan_dosen")
                 elif kunci == "dosen_ke_meja_perwalian":
                     _ke_halaman("meja_perwalian_dosen")
+                elif kunci == "dosen_ke_tindak":
+                    _ke_halaman("catatan_tindak_lanjut")
                 else:
                     st.session_state["dosen_filter_status"] = (
                         lampu.STATUS_BELUM)
                     _ke_halaman("daftar_mahasiswa")
+
+    if tindak_belum:
+        st.divider()
+        st.subheader("Tindak lanjut yang belum selesai")
+        belum = [t for t in tindak.daftar_tindak_lanjut_dosen(dosen)
+                 if t.get("status") != "Selesai"]
+        st.dataframe(pd.DataFrame([{
+            "Mahasiswa": t.get("nama_mahasiswa"),
+            "NIM": t.get("nim"),
+            "Isi": t.get("isi"),
+            "Status": t.get("status"),
+            "Tenggat": t.get("tenggat") or "-",
+        } for t in belum[:8]]), hide_index=True, width="stretch")
+        if st.button("Buka Catatan & Tindak Lanjut",
+                     key="dosen_beranda_buka_tindak", type="secondary"):
+            _ke_halaman("catatan_tindak_lanjut")
 
     if kiriman_menunggu:
         st.divider()
@@ -1528,3 +1549,515 @@ def hal_peta_panas(dosen: str) -> None:
     st.caption("Sel kosong berwarna netral. Layar sempit dapat digulir "
                "horizontal. Pembukaan peta ini dicatat di jejak akses "
                "masing-masing mahasiswa.")
+
+
+# ===========================================================================
+# TAHAP 3
+# ===========================================================================
+import jalur  # noqa: E402
+import tindak  # noqa: E402
+
+KUNCI_CATATAN_PILIH = "dosen_catatan_mhs"
+
+
+def _label_kategori_jalur(kategori: str) -> str:
+    ikon = {
+        jalur.KATEGORI_DI_JALUR: "🟢",
+        jalur.KATEGORI_PERLU_DIPERCEPAT: "🟡",
+        jalur.KATEGORI_BERISIKO: "🔴",
+        jalur.KATEGORI_BELUM_DATA: "⚪",
+    }
+    return f"{ikon.get(kategori, '')} {kategori}"
+
+
+def _data_tambahan_syarat(data: dict) -> dict:
+    """Data non-akademik tersimpan untuk cek syarat lulus (jika ada)."""
+    return {
+        "nilai_ta": (data.get("tugas_akhir") or {}).get("nilai_ta"),
+        "similarity": (data.get("tugas_akhir") or {}).get("similarity"),
+    }
+
+
+def hal_jalur_lulus(dosen: str) -> None:
+    st.title("🎓 Jalur Lulus")
+    st.caption("Perkiraan kelulusan tepat waktu dari kecepatan SKS dan "
+               "syarat lulus UMS yang tersimpan di aplikasi.")
+    catatan_resmi()
+    _tombol_kembali()
+    st.markdown(
+        f'<div class="dosen-catatan-resmi" style="background:#e6fffb;'
+        f'border-color:#b8ece5;border-left-color:{AKSEN_TEAL};color:#115e59;">'
+        f'ℹ️ <b>{jalur.CATATAN_PERKIRAAN}</b></div>',
+        unsafe_allow_html=True)
+
+    if not kelas.daftar_kelas(dosen):
+        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        return
+
+    kelas_id = _pilihan_kelas(dosen, "dosen_jalur_kelas")
+    daftar = kelas.daftar_mahasiswa_dosen(dosen, kelas_id)
+    if not daftar:
+        st.info("Belum ada anggota aktif di kelas ini.")
+        return
+
+    baris = []
+    for m in daftar:
+        info = jalur.hitung_jalur_lulus(
+            m.get("daftar_semester") or [],
+            skala=m.get("skala") or calc.SKALA_DEFAULT,
+            aturan=m.get("syarat_lulus") or {},
+            data_tambahan=_data_tambahan_syarat(m))
+        baris.append((m, info))
+
+    rekap_kategori = {k: sum(1 for _, i in baris if i["kategori"] == k)
+                      for k in (jalur.KATEGORI_DI_JALUR,
+                                jalur.KATEGORI_PERLU_DIPERCEPAT,
+                                jalur.KATEGORI_BERISIKO,
+                                jalur.KATEGORI_BELUM_DATA)}
+    k1, k2, k3, k4 = st.columns(4)
+    for kol, (nama, warna) in zip(
+            (k1, k2, k3, k4),
+            ((jalur.KATEGORI_DI_JALUR, "#1b7f3b"),
+             (jalur.KATEGORI_PERLU_DIPERCEPAT, "#b26a00"),
+             (jalur.KATEGORI_BERISIKO, "#c62828"),
+             (jalur.KATEGORI_BELUM_DATA, "#5b6b7c"))):
+        with kol:
+            st.markdown(
+                f'<div class="dosen-kartu-status">'
+                f'<div class="dosen-kartu-angka" style="color:{warna};">'
+                f'{rekap_kategori[nama]}</div>'
+                f'<div class="dosen-kartu-label">{nama}</div></div>',
+                unsafe_allow_html=True)
+
+    opsi = ["Semua kategori", jalur.KATEGORI_DI_JALUR,
+            jalur.KATEGORI_PERLU_DIPERCEPAT, jalur.KATEGORI_BERISIKO,
+            jalur.KATEGORI_BELUM_DATA]
+    filter_k = st.selectbox("Filter kategori", opsi, key="dosen_jalur_filter")
+    tampil = [(m, i) for m, i in baris
+              if filter_k == "Semua kategori" or i["kategori"] == filter_k]
+    if not tampil:
+        st.info("Tidak ada mahasiswa pada kategori tersebut.")
+        return
+
+    for m, info in tampil:
+        with st.container(border=True, key=f"dosen_jalur_{m['nim']}"):
+            st.markdown(
+                f"**{m['nama']}** ({m['nim']}) — "
+                f"**{_label_kategori_jalur(info['kategori'])}**")
+            k = st.columns(3)
+            k[0].metric("SKS lulus",
+                        f"{float(info.get('sks_lulus') or 0):g}")
+            k[1].metric("SKS masih kurang",
+                        f"{float(info.get('sks_kurang') or 0):g}")
+            k[2].metric("Estimasi semester lulus",
+                        str(info.get("estimasi_semester_lulus") or "-"))
+            for alasan in info.get("alasan") or []:
+                st.markdown(f"- {alasan}")
+            if info.get("syarat_belum"):
+                st.caption("Syarat yang belum terpenuhi: "
+                           + "; ".join(info["syarat_belum"]))
+            if st.button(f"Lihat detail {m['nama']}",
+                         key=f"dosen_jalur_detail_{m['nim']}"):
+                st.session_state[KUNCI_DETAIL_NIM] = m["nim"]
+                st.session_state[KUNCI_DETAIL_KELAS] = m["kelas_id"]
+                _ke_halaman("detail_mahasiswa")
+
+
+def hal_penghambat(dosen: str) -> None:
+    st.title("📉 Mata Kuliah Penghambat")
+    st.caption("Mata kuliah yang paling banyak mendapat nilai D/E atau "
+               "diulang di kelas. Ditampilkan sebagai angka agregat tanpa "
+               "nama mahasiswa.")
+    catatan_resmi()
+    _tombol_kembali()
+
+    if not kelas.daftar_kelas(dosen):
+        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        return
+    kelas_id = _pilihan_kelas(dosen, "dosen_hambat_kelas")
+    daftar = kelas.daftar_mahasiswa_dosen(dosen, kelas_id)
+    hasil = jalur.hitung_penghambat(daftar)
+    st.caption(f"Kelas: **{_nama_kelas(kelas_id)}** · mahasiswa berdata: "
+               f"{hasil['jumlah_berdata']}")
+
+    if not hasil["cukup"]:
+        st.warning(hasil["pesan"])
+        return
+    if not hasil["mata_kuliah"]:
+        st.info(f"Belum ada mata kuliah penghambat yang memenuhi syarat "
+                f"(diambil minimal {jalur.MIN_PENGAMBIL_MK} mahasiswa).")
+        return
+
+    st.caption(f"Aturan: hanya tampil jika mahasiswa berdata minimal "
+               f"{jalur.MIN_MAHASISWA_AGREGAT} orang dan satu mata kuliah "
+               f"diambil minimal {jalur.MIN_PENGAMBIL_MK} mahasiswa. Tidak ada "
+               f"nama mahasiswa di tabel ini.")
+    df = pd.DataFrame([{
+        "Mata kuliah": row["nama"],
+        "Jumlah pengambil": row["jumlah_pengambil"],
+        "Jumlah nilai D": row["jumlah_de"],
+        "Jumlah nilai E": row["jumlah_e"],
+        "Jumlah diulang": row["jumlah_diulang"],
+        "Mahasiswa terdampak": row["jumlah_penghambat"],
+    } for row in hasil["mata_kuliah"]])
+    st.dataframe(df, hide_index=True, width="stretch")
+    st.caption("Catatan: tabel ini angka agregat, bukan peringkat mahasiswa. "
+               "Nama mahasiswa sengaja tidak ditampilkan.")
+
+
+def hal_catatan_tindak_lanjut(dosen: str) -> None:
+    st.title("📝 Catatan dan Tindak Lanjut")
+    st.caption("Catatan pertemuan dan daftar tindak lanjut per mahasiswa. "
+               "Catatan hanya terlihat oleh dosen yang menulisnya.")
+    catatan_resmi()
+    _tombol_kembali()
+
+    if not kelas.daftar_kelas(dosen):
+        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        return
+    kelas_id = _pilihan_kelas(dosen, "dosen_catatan_kelas")
+    daftar = kelas.daftar_mahasiswa_dosen(dosen, kelas_id)
+    if not daftar:
+        st.info("Belum ada anggota aktif di kelas ini.")
+        return
+
+    opsi_mhs = {f"{m['nama']} — {m['nim']}": m for m in daftar}
+    awal = 0
+    nim_awal = st.session_state.pop(KUNCI_CATATAN_PILIH, None)
+    if nim_awal:
+        keys = list(opsi_mhs.keys())
+        for i, k in enumerate(keys):
+            if nim_awal in k:
+                awal = i
+                break
+    label_mhs = st.selectbox("Mahasiswa", list(opsi_mhs.keys()),
+                             index=awal, key="dosen_catatan_mahasiswa")
+    mhs = opsi_mhs[label_mhs]
+
+    tab_catatan, tab_tindak = st.tabs(["Catatan Pertemuan",
+                                       "Tindak Lanjut"])
+
+    with tab_catatan:
+        st.subheader("Tambah catatan pertemuan")
+        c1, c2 = st.columns(2)
+        tanggal = c1.date_input("Tanggal", key="dosen_catatan_tanggal")
+        jenis = c2.selectbox("Jenis", list(tindak.JENIS_CATATAN),
+                             key="dosen_catatan_jenis")
+        isi = st.text_area("Isi catatan", key="dosen_catatan_isi",
+                           placeholder="Ringkasan pembahasan pertemuan…")
+        if st.button("💾 Simpan catatan", key="dosen_simpan_catatan",
+                     type="primary"):
+            hasil = tindak.tambah_catatan(
+                dosen, kelas_id, mhs["nim"],
+                tindak.konversi_filter_tanggal(tanggal), jenis, isi)
+            if hasil.get("ok"):
+                st.session_state["flash"] = ("sukses", "Catatan disimpan.")
+                st.rerun()
+            else:
+                st.error(hasil.get("pesan", "Gagal menyimpan catatan."))
+
+        st.subheader("Catatan milikmu untuk mahasiswa ini")
+        catatan = tindak.daftar_catatan_dosen(dosen, mhs["nim"])
+        if not catatan:
+            st.info("Belum ada catatan untuk mahasiswa ini.")
+        for c in catatan:
+            with st.container(border=True,
+                              key=f"dosen_catatan_item_{c['id']}"):
+                st.markdown(
+                    f"**{c.get('tanggal_tampil')}** · {c.get('jenis')}")
+                st.markdown(c.get("isi") or "-")
+                if st.button("Hapus catatan",
+                             key=f"dosen_hapus_catatan_{c['id']}",
+                             type="secondary"):
+                    if tindak.hapus_catatan(dosen, c["id"]):
+                        st.session_state["flash"] = (
+                            "peringatan", "Catatan dihapus.")
+                        st.rerun()
+
+    with tab_tindak:
+        st.subheader("Tambah tindak lanjut")
+        c1, c2 = st.columns([3, 1])
+        isi_tl = c1.text_input(
+            "Isi tindak lanjut", key="dosen_tl_isi",
+            placeholder="Contoh: minta jadwal konsultasi target IPK")
+        tenggat = c2.text_input(
+            "Tenggat (opsional, YYYY-MM-DD)", key="dosen_tl_tenggat",
+            placeholder="2027-01-15")
+        if st.button("➕ Tambah tindak lanjut", key="dosen_tambah_tl",
+                     type="primary"):
+            hasil = tindak.tambah_tindak_lanjut(
+                dosen, kelas_id, mhs["nim"], isi_tl, tenggat)
+            if hasil.get("ok"):
+                st.session_state["flash"] = (
+                    "sukses", "Tindak lanjut ditambahkan.")
+                st.rerun()
+            else:
+                st.error(hasil.get("pesan", "Gagal menambah tindak lanjut."))
+
+        st.subheader("Tindak lanjut mahasiswa ini")
+        daftar_tl = tindak.daftar_tindak_lanjut_dosen(dosen, mhs["nim"])
+        if not daftar_tl:
+            st.info("Belum ada tindak lanjut.")
+        for t in daftar_tl:
+            with st.container(border=True, key=f"dosen_tl_item_{t['id']}"):
+                st.markdown(
+                    f"**{t.get('isi') or '-'}**  \n"
+                    f"Status: **{t.get('status')}** · tenggat "
+                    f"{t.get('tenggat') or '-'}")
+                c1, c2, c3 = st.columns([2, 2, 1])
+                status_baru = c1.selectbox(
+                    "Ubah status", list(tindak.STATUS_TINDAK),
+                    index=list(tindak.STATUS_TINDAK).index(t["status"])
+                    if t["status"] in tindak.STATUS_TINDAK else 0,
+                    key=f"dosen_tl_status_{t['id']}")
+                tenggat_baru = c2.text_input(
+                    "Tenggat", value=t.get("tenggat") or "",
+                    key=f"dosen_tl_tenggat_{t['id']}")
+                if c3.button("Simpan", key=f"dosen_tl_simpan_{t['id']}"):
+                    hasil = tindak.perbarui_tindak_lanjut(
+                        dosen, t["id"], status=status_baru,
+                        tenggat=tenggat_baru)
+                    if hasil.get("ok"):
+                        st.session_state["flash"] = (
+                            "sukses", "Tindak lanjut diperbarui.")
+                        st.rerun()
+                    else:
+                        st.error(hasil.get("pesan"))
+                if st.button("Hapus", key=f"dosen_tl_hapus_{t['id']}",
+                             type="secondary"):
+                    if tindak.hapus_tindak_lanjut(dosen, t["id"]):
+                        st.session_state["flash"] = (
+                            "peringatan", "Tindak lanjut dihapus.")
+                        st.rerun()
+
+    st.divider()
+    st.subheader("Semua tindak lanjut yang belum selesai di kelasmu")
+    belum = [t for t in tindak.daftar_tindak_lanjut_dosen(dosen)
+             if t.get("status") != "Selesai"]
+    if not belum:
+        st.success("Tidak ada tindak lanjut yang belum selesai.")
+    else:
+        st.dataframe(pd.DataFrame([{
+            "Mahasiswa": t.get("nama_mahasiswa"),
+            "NIM": t.get("nim"),
+            "Isi": t.get("isi"),
+            "Status": t.get("status"),
+            "Tenggat": t.get("tenggat") or "-",
+        } for t in belum]), hide_index=True, width="stretch")
+
+
+def hal_pengumuman_dosen(dosen: str) -> None:
+    st.title("📢 Pengumuman")
+    st.caption("Tulis pesan satu arah untuk seluruh anggota aktif kelas. "
+               "Mahasiswa melihatnya di Beranda dan bisa menutup kartunya. "
+               "Tidak ada balasan atau obrolan.")
+    catatan_resmi()
+    _tombol_kembali()
+
+    daftar_kelas = kelas.daftar_kelas(dosen)
+    if not daftar_kelas:
+        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        return
+
+    opsi = {f"{k['nama']} · {k['tahun_ajaran'] or '-'}": k["id"]
+            for k in daftar_kelas}
+    label_kelas = st.selectbox("Kelas tujuan", list(opsi.keys()),
+                               key="dosen_pengumuman_kelas")
+    kelas_id = opsi[label_kelas]
+
+    with st.form("form_pengumuman_dosen", clear_on_submit=True):
+        judul = st.text_input("Judul", placeholder="Contoh: Jadwal perwalian")
+        isi = st.text_area("Isi pengumuman",
+                           placeholder="Tulis pesan untuk mahasiswa…")
+        berlaku = st.text_input(
+            "Tanggal berlaku (opsional, YYYY-MM-DD)",
+            placeholder="Contoh: 2027-01-10")
+        kirim = st.form_submit_button("📢 Kirim pengumuman", type="primary")
+    if kirim:
+        hasil = tindak.buat_pengumuman(dosen, kelas_id, judul, isi, berlaku)
+        if hasil.get("ok"):
+            st.session_state["flash"] = ("sukses", "Pengumuman dikirim.")
+            st.rerun()
+        else:
+            st.error(hasil.get("pesan", "Gagal mengirim pengumuman."))
+
+    st.divider()
+    st.subheader("Pengumuman yang sudah kamu kirim")
+    daftar_p = tindak.daftar_pengumuman_dosen(dosen)
+    if not daftar_p:
+        st.info("Belum ada pengumuman.")
+    for p in daftar_p:
+        with st.container(border=True, key=f"dosen_pengumuman_{p['id']}"):
+            st.markdown(f"**{p.get('judul')}** · kelas **{p.get('kelas_nama')}**")
+            st.markdown(p.get("isi") or "-")
+            st.caption(
+                f"Dikirim {p.get('dibuat_tampil')} · berlaku "
+                f"{p.get('berlaku_tampil') if p.get('berlaku') else '-'}")
+            if st.button("Hapus pengumuman",
+                         key=f"dosen_hapus_pengumuman_{p['id']}",
+                         type="secondary"):
+                if tindak.hapus_pengumuman(dosen, p["id"]):
+                    st.session_state["flash"] = (
+                        "peringatan", "Pengumuman dihapus.")
+                    st.rerun()
+
+
+def hal_jejak_akses_dosen(dosen: str) -> None:
+    st.title("🕵️ Jejak Akses")
+    st.caption("Catatan halaman data mahasiswa yang kamu buka. Tabel ini "
+               "sama dengan yang dilihat mahasiswa di 'Siapa yang membuka "
+               "datamu'.")
+    catatan_resmi()
+    _tombol_kembali()
+
+    c1, c2 = st.columns(2)
+    mulai = c1.date_input("Dari tanggal", key="dosen_jejak_mulai")
+    selesai = c2.date_input("Sampai tanggal", key="dosen_jejak_selesai")
+    mulai_teks = tindak.konversi_filter_tanggal(mulai)
+    selesai_teks = tindak.konversi_filter_tanggal(selesai)
+    if mulai_teks and selesai_teks and mulai_teks > selesai_teks:
+        st.warning("Tanggal 'Dari' lebih besar dari 'Sampai'.")
+    daftar = tindak.jejak_akses_dosen(dosen, mulai_teks, selesai_teks)
+    if not daftar:
+        st.info("Belum ada jejak akses pada rentang tanggal ini.")
+        return
+    st.caption(f"{len(daftar)} catatan akses.")
+    st.dataframe(pd.DataFrame([{
+        "Waktu": j.get("waktu_tampil"),
+        "Mahasiswa": j.get("nama_mahasiswa"),
+        "NIM": j.get("mahasiswa"),
+        "Halaman": j.get("halaman"),
+    } for j in daftar]), hide_index=True, width="stretch")
+
+
+def hal_ekspor_dosen(dosen: str) -> None:
+    st.title("📦 Ekspor")
+    st.caption("Rekap kelas dalam Excel (.xlsx) dan PDF satu dokumen. Rekap "
+               "tidak memuat peringkat.")
+    catatan_resmi()
+    _tombol_kembali()
+
+    if not kelas.daftar_kelas(dosen):
+        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        return
+    kelas_id = _pilihan_kelas(dosen, "dosen_ekspor_kelas")
+
+    st.markdown(
+        f'<div class="dosen-catatan-resmi" style="background:#fdecec;'
+        f'border-color:#f3b8b8;border-left-color:#c62828;color:#8a1c1c;">'
+        f'⚠️ <b>{tindak.PERINGATAN_EKSPOR}</b></div>',
+        unsafe_allow_html=True)
+
+    st.markdown("**Isi berkas Excel:** sheet **Daftar** (nama, NIM, IPK, IP "
+                "terakhir, SKS lulus, status lampu), **Per Semester** (IP tiap "
+                "semester), dan **Tindak Lanjut**. Tanpa peringkat.")
+    st.caption("Ekspor mencatat jejak akses untuk setiap mahasiswa yang "
+               "datanya ikut diekspor.")
+
+    if st.button("📊 Siapkan rekap Excel (.xlsx)", key="dosen_ekspor_excel",
+                 type="primary"):
+        isi_xlsx = tindak.buat_excel_rekap_kelas(dosen, kelas_id)
+        if isi_xlsx is None:
+            st.error("Gagal membuat rekap Excel.")
+        else:
+            st.session_state["_ekspor_xlsx"] = isi_xlsx
+            st.session_state["_ekspor_kelas"] = kelas_id
+    if st.session_state.get("_ekspor_kelas") == kelas_id and \
+            st.session_state.get("_ekspor_xlsx"):
+        st.download_button(
+            "⬇️ Unduh rekap Excel (.xlsx)",
+            data=st.session_state["_ekspor_xlsx"],
+            file_name=f"rekap_kelas_{kelas_id}.xlsx",
+            mime=("application/vnd.openxmlformats-officedocument."
+                  "spreadsheetml.sheet"),
+            key="dosen_unduh_excel", width="stretch")
+
+    if st.button("📄 Siapkan rekap PDF", key="dosen_ekspor_pdf",
+                 type="secondary"):
+        isi_pdf = tindak.buat_pdf_rekap_kelas(dosen, kelas_id)
+        if isi_pdf is None:
+            st.error("Gagal membuat rekap PDF.")
+        else:
+            st.session_state["_ekspor_pdf"] = isi_pdf
+            st.session_state["_ekspor_kelas_pdf"] = kelas_id
+    if st.session_state.get("_ekspor_kelas_pdf") == kelas_id and \
+            st.session_state.get("_ekspor_pdf"):
+        st.download_button(
+            "⬇️ Unduh rekap PDF",
+            data=st.session_state["_ekspor_pdf"],
+            file_name=f"rekap_kelas_{kelas_id}.pdf",
+            mime="application/pdf",
+            key="dosen_unduh_pdf", width="stretch")
+
+
+def panel_pengumuman_mahasiswa(nim: str) -> None:
+    """Kartu pengumuman di Beranda mahasiswa (bisa ditutup per mahasiswa)."""
+    if not nim:
+        return
+    try:
+        daftar = tindak.pengumuman_untuk_mahasiswa(nim)
+    except Exception:
+        daftar = []
+    for p in daftar:
+        with st.container(border=True,
+                          key=f"mhs_pengumuman_{p['id']}"):
+            st.markdown(f"### 📢 {p.get('judul')}")
+            st.markdown(p.get("isi") or "-")
+            st.caption(
+                f"Dari {p.get('nama_dosen', '-')} · kelas "
+                f"{p.get('kelas_nama', '-')} · berlaku "
+                f"{p.get('berlaku_tampil') if p.get('berlaku') else '-'}")
+            if st.button("Tutup pengumuman",
+                         key=f"mhs_tutup_pengumuman_{p['id']}",
+                         type="secondary"):
+                if tindak.tutup_pengumuman(p["id"], nim):
+                    st.rerun()
+
+
+# CSS tambahan Tahap 3: kerapian di layar HP + pencegahan tombol terpotong.
+CSS_HP_TAHAP3 = """<style>
+@media (max-width: 768px) {
+    .block-container, [data-testid="stMainBlockContainer"] {
+        padding-left: 0.8rem !important;
+        padding-right: 0.8rem !important;
+        padding-top: 1.0rem !important;
+    }
+    .st-key-banner_mygpa {
+        width: calc(100% + 1.6rem) !important;
+        margin-left: -0.8rem !important;
+        margin-right: -0.8rem !important;
+        max-height: 120px !important;
+    }
+    /* Menu dosen di HP: tombol menu bisa digulir horizontal rapi. */
+    .st-key-dosen_shell [data-testid="stSidebar"] .stButton > button {
+        width: 100% !important;
+        font-size: 0.9rem !important;
+        padding: 0.45rem 0.6rem !important;
+    }
+    .st-key-dosen_shell [data-testid="stHorizontalBlock"] {
+        flex-wrap: wrap !important;
+        gap: 0.5rem !important;
+    }
+    .st-key-dosen_shell [data-testid="stColumn"] {
+        min-width: 140px !important;
+        flex: 1 1 140px !important;
+    }
+    .dosen-kartu-angka { font-size: 1.45rem !important; }
+    .dosen-kartu-status { padding: 0.65rem 0.75rem !important; }
+    .st-key-dosen_shell .stButton > button {
+        white-space: normal !important;
+        min-height: 44px !important;
+    }
+    .st-key-dosen_shell [data-testid="stDataFrame"] {
+        max-width: 100% !important;
+        overflow-x: auto !important;
+    }
+    .st-key-dosen_shell h1 { font-size: 1.5rem !important; }
+}
+/* Layar sempit: peta panas & tabel lebar bisa digulir horizontal. */
+.st-key-dosen_peta_panas_gulir { overflow-x: auto !important; }
+</style>"""
+
+
+def pasang_css_hp() -> None:
+    st.markdown(CSS_HP_TAHAP3, unsafe_allow_html=True)

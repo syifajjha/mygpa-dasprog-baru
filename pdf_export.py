@@ -657,3 +657,143 @@ def build_lembar_bimbingan_pdf(
 
     dokumen.build(isi, onFirstPage=_footer, onLaterPages=_footer)
     return buffer.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# REKAP KELAS DOSEN WALI (Tahap 3) — satu dokumen, tanpa peringkat
+# ---------------------------------------------------------------------------
+JUDUL_REKAP_KELAS = "Rekap Kelas Bimbingan"
+CATATAN_REKAP = ("Data diisi sendiri oleh mahasiswa, bukan data resmi BAAK. "
+                 "Jangan dijadikan dasar keputusan resmi.")
+PERINGATAN_PRIVASI = ("File ini berisi data pribadi mahasiswa, simpan dan "
+                      "bagikan dengan hati-hati.")
+
+
+def build_rekap_kelas_pdf(daftar_mahasiswa: list[dict] | None,
+                          per_semester: dict | None,
+                          tindak_lanjut: list[dict] | None,
+                          nama_kelas: str = "", nama_dosen: str = "") -> bytes:
+    """Membuat rekap kelas PDF satu dokumen (A4) tanpa peringkat.
+
+    Isi: kop + catatan resmi, Daftar Mahasiswa (nama, NIM, IPK, IP terakhir,
+    SKS lulus, status lampu), IP per Semester, dan Tindak Lanjut.
+    """
+    daftar = sorted(list(daftar_mahasiswa or []),
+                    key=lambda m: (str(m.get("nama") or "").lower(),
+                                   str(m.get("nim") or "")))
+    styles = styles_lembar()
+    styles.add(ParagraphStyle(
+        name="PeringatanPrivasi", parent=styles["Normal"], fontSize=8,
+        textColor=colors.HexColor("#8a1c1c"),
+        backColor=colors.HexColor("#fdecec"), borderPadding=4))
+
+    buffer = io.BytesIO()
+    from reportlab.lib.pagesizes import A4 as _A4
+    from reportlab.platypus import SimpleDocTemplate as _SDT
+    dokumen = _SDT(
+        buffer, pagesize=_A4,
+        leftMargin=1.5 * cm, rightMargin=1.5 * cm,
+        topMargin=1.4 * cm, bottomMargin=1.6 * cm,
+        title=JUDUL_REKAP_KELAS, author="MyGPA",
+    )
+
+    def _footer(canvas, doc):
+        canvas.saveState()
+        lebar_hal, _ = _A4
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(_WARNA_TEKS_ABU)
+        canvas.drawString(1.5 * cm, 0.9 * cm, TEKS_FOOTER)
+        canvas.drawRightString(lebar_hal - 1.5 * cm, 0.9 * cm,
+                               f"Halaman {doc.page}")
+        canvas.restoreState()
+
+    isi = []
+    logo = _logo_obj(1.8)
+    kiri = [Paragraph(f"<b>{JUDUL_REKAP_KELAS}</b>", styles["Title"]),
+            Paragraph(
+                f"Kelas: {_esc(str(nama_kelas or '-'))} · Dosen wali: "
+                f"{_esc(str(nama_dosen or '-'))}", styles["Normal"]),
+            Paragraph(
+                f"Tanggal cetak: {datetime.now().strftime('%d-%m-%Y %H:%M')}",
+                styles["Normal"])]
+    if logo is not None:
+        kop = Table([[logo, kiri]], colWidths=[2.4 * cm, 15.4 * cm])
+        kop.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        isi.append(kop)
+    else:
+        isi.extend(kiri)
+    isi.append(Spacer(1, 0.2 * cm))
+    isi.append(Paragraph(CATATAN_REKAP, styles["CatatanLembar"]))
+    isi.append(Spacer(1, 0.1 * cm))
+    isi.append(Paragraph(PERINGATAN_PRIVASI, styles["PeringatanPrivasi"]))
+    isi.append(Spacer(1, 0.2 * cm))
+
+    # Daftar mahasiswa (urut nama, tanpa peringkat)
+    isi.append(_judul_bagian("Daftar Mahasiswa", styles))
+    if daftar:
+        baris = [["Nama", "NIM", "IPK", "IP terakhir", "SKS lulus",
+                  "Status lampu"]]
+        for m in daftar:
+            baris.append([
+                str(m.get("nama") or "-"),
+                str(m.get("nim") or "-"),
+                _angka(m.get("ipk"), 2),
+                _angka(m.get("ip_terakhir"), 2),
+                _sks(m.get("sks_lulus")),
+                str(m.get("status") or "-"),
+            ])
+        isi.append(_tabel(baris, [4.3 * cm, 3.0 * cm, 1.6 * cm, 2.0 * cm,
+                                  2.0 * cm, 4.9 * cm], styles))
+    else:
+        isi.append(_teks_kosong(styles))
+    isi.append(Spacer(1, 0.2 * cm))
+
+    # IP per semester
+    isi.append(_judul_bagian("IP per Semester", styles))
+    semester_urut = []
+    for m in daftar:
+        for r in m.get("rekap") or []:
+            nama_sem = str(r.get("nama") or "").strip()
+            if nama_sem and nama_sem not in semester_urut:
+                semester_urut.append(nama_sem)
+    if daftar and semester_urut:
+        baris = [["Nama", "NIM"] + semester_urut]
+        for m in daftar:
+            peta_ip = {str(r.get("nama") or "").strip(): r.get("ip")
+                       for r in (m.get("rekap") or [])}
+            baris.append(
+                [str(m.get("nama") or "-"), str(m.get("nim") or "-")]
+                + [_angka(peta_ip.get(s), 2) for s in semester_urut])
+        lebar_sem = max(1.4 * cm, min(2.6 * cm,
+                                     10.0 * cm / max(1, len(semester_urut))))
+        lebar = [4.2 * cm, 3.0 * cm] + [lebar_sem] * len(semester_urut)
+        isi.append(_tabel(baris, lebar, styles))
+    else:
+        isi.append(_teks_kosong(styles))
+    isi.append(Spacer(1, 0.2 * cm))
+
+    # Tindak lanjut
+    isi.append(_judul_bagian("Tindak Lanjut", styles))
+    if tindak_lanjut:
+        baris = [["Mahasiswa", "NIM", "Isi", "Status", "Tenggat"]]
+        for t in tindak_lanjut:
+            baris.append([
+                str(t.get("nama_mahasiswa") or "-"),
+                str(t.get("nim") or "-"),
+                Paragraph(_esc(str(t.get("isi") or "-")), styles["KecilLembar"]),
+                str(t.get("status") or "-"),
+                str(t.get("tenggat") or "-") or "-",
+            ])
+        isi.append(_tabel(baris, [3.8 * cm, 2.8 * cm, 6.6 * cm, 2.0 * cm,
+                                  2.6 * cm], styles))
+    else:
+        isi.append(Paragraph("Belum ada tindak lanjut.", styles["Normal"]))
+
+    dokumen.build(isi, onFirstPage=_footer, onLaterPages=_footer)
+    return buffer.getvalue()

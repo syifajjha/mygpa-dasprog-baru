@@ -1155,6 +1155,44 @@ def siapkan_tabel_kelas(db_path=None) -> None:
                 komentar_dosen     TEXT NOT NULL DEFAULT '',
                 waktu_balasan      TEXT NOT NULL DEFAULT ''
             );
+            CREATE TABLE IF NOT EXISTS catatan_bimbingan (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                dosen        TEXT NOT NULL,
+                kelas_id     INTEGER NOT NULL,
+                nim          TEXT NOT NULL,
+                tanggal      TEXT NOT NULL,
+                jenis        TEXT NOT NULL DEFAULT 'Pertemuan',
+                isi          TEXT NOT NULL DEFAULT '',
+                dibuat       TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS tindak_lanjut (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                dosen      TEXT NOT NULL,
+                kelas_id   INTEGER NOT NULL,
+                nim        TEXT NOT NULL,
+                isi        TEXT NOT NULL DEFAULT '',
+                status     TEXT NOT NULL DEFAULT 'Belum',
+                tenggat    TEXT NOT NULL DEFAULT '',
+                dibuat     TEXT NOT NULL DEFAULT '',
+                diperbarui TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS pengumuman (
+                id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                kelas_id  INTEGER NOT NULL
+                          REFERENCES kelas(id) ON DELETE CASCADE,
+                dosen     TEXT NOT NULL,
+                judul     TEXT NOT NULL,
+                isi       TEXT NOT NULL,
+                berlaku    TEXT NOT NULL DEFAULT '',
+                dibuat    TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS pengumuman_tutup (
+                pengumuman_id INTEGER NOT NULL
+                              REFERENCES pengumuman(id) ON DELETE CASCADE,
+                nim           TEXT NOT NULL,
+                waktu         TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (pengumuman_id, nim)
+            );
             """
         )
 
@@ -1492,3 +1530,251 @@ def perbarui_kiriman_status(kiriman_id: int, dosen: str, status: str,
              int(kiriman_id), str(dosen or "").strip().lower()),
         )
         return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# TAHAP 3: CATATAN BIMBINGAN, TINDAK LANJUT, PENGUMUMAN
+# ---------------------------------------------------------------------------
+def buat_catatan_bimbingan(dosen: str, kelas_id: int, nim: str,
+                           tanggal: str, jenis: str, isi: str,
+                           db_path=None) -> int:
+    from datetime import datetime, timezone
+    dibuat = datetime.now(timezone.utc).isoformat()
+    with koneksi(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO catatan_bimbingan (dosen, kelas_id, nim, tanggal, "
+            "jenis, isi, dibuat) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (str(dosen or "").strip().lower(), int(kelas_id),
+             str(nim or "").strip().upper(), str(tanggal or "").strip(),
+             str(jenis or "Pertemuan").strip(), str(isi or "").strip(),
+             dibuat),
+        )
+        return int(cur.lastrowid)
+
+
+def daftar_catatan_bimbingan(dosen: str, nim: str | None = None,
+                             db_path=None) -> list[dict]:
+    """Catatan milik dosen penulis saja (tidak pernah lintas dosen)."""
+    with koneksi(db_path) as conn:
+        if nim:
+            rows = conn.execute(
+                "SELECT id, dosen, kelas_id, nim, tanggal, jenis, isi, dibuat "
+                "FROM catatan_bimbingan WHERE dosen = ? AND nim = ? "
+                "ORDER BY tanggal DESC, id DESC",
+                (str(dosen or "").strip().lower(),
+                 str(nim).strip().upper()),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, dosen, kelas_id, nim, tanggal, jenis, isi, dibuat "
+                "FROM catatan_bimbingan WHERE dosen = ? "
+                "ORDER BY tanggal DESC, id DESC",
+                (str(dosen or "").strip().lower(),),
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def ambil_catatan_bimbingan(catatan_id: int, db_path=None) -> dict | None:
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, dosen, kelas_id, nim, tanggal, jenis, isi, dibuat "
+            "FROM catatan_bimbingan WHERE id = ?", (int(catatan_id),),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def hapus_catatan_bimbingan(catatan_id: int, dosen: str,
+                            db_path=None) -> bool:
+    with koneksi(db_path) as conn:
+        cur = conn.execute(
+            "DELETE FROM catatan_bimbingan WHERE id = ? AND dosen = ?",
+            (int(catatan_id), str(dosen or "").strip().lower()),
+        )
+        return cur.rowcount > 0
+
+
+def buat_tindak_lanjut(dosen: str, kelas_id: int, nim: str, isi: str,
+                       tenggat: str = "", db_path=None) -> int:
+    from datetime import datetime, timezone
+    waktu = datetime.now(timezone.utc).isoformat()
+    with koneksi(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO tindak_lanjut (dosen, kelas_id, nim, isi, status, "
+            "tenggat, dibuat, diperbarui) VALUES (?, ?, ?, ?, 'Belum', ?, ?, ?)",
+            (str(dosen or "").strip().lower(), int(kelas_id),
+             str(nim or "").strip().upper(), str(isi or "").strip(),
+             str(tenggat or "").strip(), waktu, waktu),
+        )
+        return int(cur.lastrowid)
+
+
+def daftar_tindak_lanjut(dosen: str, nim: str | None = None,
+                         db_path=None) -> list[dict]:
+    with koneksi(db_path) as conn:
+        if nim:
+            rows = conn.execute(
+                "SELECT id, dosen, kelas_id, nim, isi, status, tenggat, "
+                "dibuat, diperbarui FROM tindak_lanjut "
+                "WHERE dosen = ? AND nim = ? "
+                "ORDER BY CASE status WHEN 'Belum' THEN 0 WHEN 'Proses' "
+                "THEN 1 ELSE 2 END, tenggat, id",
+                (str(dosen or "").strip().lower(),
+                 str(nim).strip().upper()),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, dosen, kelas_id, nim, isi, status, tenggat, "
+                "dibuat, diperbarui FROM tindak_lanjut WHERE dosen = ? "
+                "ORDER BY CASE status WHEN 'Belum' THEN 0 WHEN 'Proses' "
+                "THEN 1 ELSE 2 END, tenggat, id",
+                (str(dosen or "").strip().lower(),),
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def ambil_tindak_lanjut(tindak_id: int, db_path=None) -> dict | None:
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, dosen, kelas_id, nim, isi, status, tenggat, dibuat, "
+            "diperbarui FROM tindak_lanjut WHERE id = ?", (int(tindak_id),),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def perbarui_tindak_lanjut(tindak_id: int, dosen: str, isi: str | None,
+                           status: str | None, tenggat: str | None,
+                           db_path=None) -> bool:
+    from datetime import datetime, timezone
+    lama = ambil_tindak_lanjut(tindak_id, db_path)
+    if not lama or lama["dosen"] != str(dosen or "").strip().lower():
+        return False
+    status_baru = lama["status"] if status is None else str(status).strip()
+    if status_baru not in ("Belum", "Proses", "Selesai"):
+        return False
+    isi_baru = lama["isi"] if isi is None else str(isi).strip()
+    tenggat_baru = lama["tenggat"] if tenggat is None else str(tenggat).strip()
+    with koneksi(db_path) as conn:
+        conn.execute(
+            "UPDATE tindak_lanjut SET isi = ?, status = ?, tenggat = ?, "
+            "diperbarui = ? WHERE id = ? AND dosen = ?",
+            (isi_baru, status_baru, tenggat_baru,
+             datetime.now(timezone.utc).isoformat(),
+             int(tindak_id), str(dosen or "").strip().lower()),
+        )
+    return True
+
+
+def hapus_tindak_lanjut(tindak_id: int, dosen: str, db_path=None) -> bool:
+    with koneksi(db_path) as conn:
+        cur = conn.execute(
+            "DELETE FROM tindak_lanjut WHERE id = ? AND dosen = ?",
+            (int(tindak_id), str(dosen or "").strip().lower()),
+        )
+        return cur.rowcount > 0
+
+
+def buat_pengumuman(kelas_id: int, dosen: str, judul: str, isi: str,
+                    berlaku: str = "", db_path=None) -> int:
+    from datetime import datetime, timezone
+    waktu = datetime.now(timezone.utc).isoformat()
+    with koneksi(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO pengumuman (kelas_id, dosen, judul, isi, berlaku, "
+            "dibuat) VALUES (?, ?, ?, ?, ?, ?)",
+            (int(kelas_id), str(dosen or "").strip().lower(),
+             str(judul or "").strip(), str(isi or "").strip(),
+             str(berlaku or "").strip(), waktu),
+        )
+        return int(cur.lastrowid)
+
+
+def daftar_pengumuman_dosen(dosen: str, db_path=None) -> list[dict]:
+    with koneksi(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, kelas_id, dosen, judul, isi, berlaku, dibuat "
+            "FROM pengumuman WHERE dosen = ? ORDER BY id DESC",
+            (str(dosen or "").strip().lower(),),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def ambil_pengumuman(pengumuman_id: int, db_path=None) -> dict | None:
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, kelas_id, dosen, judul, isi, berlaku, dibuat "
+            "FROM pengumuman WHERE id = ?", (int(pengumuman_id),),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def hapus_pengumuman(pengumuman_id: int, dosen: str, db_path=None) -> bool:
+    with koneksi(db_path) as conn:
+        cur = conn.execute(
+            "DELETE FROM pengumuman WHERE id = ? AND dosen = ?",
+            (int(pengumuman_id), str(dosen or "").strip().lower()),
+        )
+        return cur.rowcount > 0
+
+
+def pengumuman_untuk_mahasiswa(nim: str, db_path=None) -> list[dict]:
+    """Pengumuman dari kelas yang berstatus aktif untuk mahasiswa ini.
+
+    Pengumuman yang sudah ditutup oleh mahasiswa tersebut tidak ikut.
+    """
+    nim_bersih = str(nim or "").strip().upper()
+    with koneksi(db_path) as conn:
+        rows = conn.execute(
+            "SELECT p.id, p.kelas_id, p.dosen, p.judul, p.isi, p.berlaku, "
+            "p.dibuat FROM pengumuman p "
+            "JOIN keanggotaan a ON a.kelas_id = p.kelas_id "
+            "WHERE a.nim = ? AND a.status = 'aktif' "
+            "AND NOT EXISTS (SELECT 1 FROM pengumuman_tutup t "
+            "WHERE t.pengumuman_id = p.id AND t.nim = ?) "
+            "ORDER BY p.id DESC",
+            (nim_bersih, nim_bersih),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def tutup_pengumuman(pengumuman_id: int, nim: str, db_path=None) -> bool:
+    """Mahasiswa menutup kartu pengumuman (hanya untuk dirinya sendiri)."""
+    from datetime import datetime, timezone
+    nim_bersih = str(nim or "").strip().upper()
+    if not nim_bersih:
+        return False
+    with koneksi(db_path) as conn:
+        # Hanya anggota aktif kelas pengumuman yang boleh menutup.
+        cek = conn.execute(
+            "SELECT 1 FROM pengumuman p JOIN keanggotaan a "
+            "ON a.kelas_id = p.kelas_id WHERE p.id = ? AND a.nim = ? "
+            "AND a.status = 'aktif'",
+            (int(pengumuman_id), nim_bersih),
+        ).fetchone()
+        if not cek:
+            return False
+        conn.execute(
+            "INSERT OR REPLACE INTO pengumuman_tutup (pengumuman_id, nim, "
+            "waktu) VALUES (?, ?, ?)",
+            (int(pengumuman_id), nim_bersih,
+             datetime.now(timezone.utc).isoformat()),
+        )
+    return True
+
+
+def jejak_akses_dosen_rentang(dosen: str, mulai: str | None = None,
+                              selesai: str | None = None,
+                              db_path=None) -> list[dict]:
+    """Jejak akses dosen dengan filter tanggal (YYYY-MM-DD) opsional."""
+    sql = ("SELECT dosen, mahasiswa, halaman, waktu FROM jejak_akses "
+           "WHERE dosen = ?")
+    param = [str(dosen or "").strip().lower()]
+    if mulai:
+        sql += " AND substr(waktu, 1, 10) >= ?"
+        param.append(str(mulai))
+    if selesai:
+        sql += " AND substr(waktu, 1, 10) <= ?"
+        param.append(str(selesai))
+    sql += " ORDER BY waktu DESC, id DESC"
+    with koneksi(db_path) as conn:
+        rows = conn.execute(sql, param).fetchall()
+    return [dict(r) for r in rows]
