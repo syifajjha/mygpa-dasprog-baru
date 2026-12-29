@@ -23,6 +23,7 @@ import auth
 import auth_page
 import calc
 import db
+import dosen_page
 import excel_export
 import pdf_export
 
@@ -55,6 +56,8 @@ def _siapkan_semua_tabel() -> None:
     db.siapkan_kolom_syarat_lulus()
     db.siapkan_tabel_checklist()
     db.siapkan_tabel_tugas_akhir()
+    # Tabel kelas bimbingan hanya di database utama (lintas akun).
+    db.siapkan_tabel_kelas(db.path_utama())
 
 # ---------------------------------------------------------------------------
 # BANNER HEADER
@@ -2211,6 +2214,11 @@ def hal_statistik() -> None:
             st.dataframe(df_dampak, hide_index=True, width="stretch")
 
 
+def hal_kelas_bimbingan() -> None:
+    """Menu mahasiswa 'Kelas Bimbingan' (dosen wali)."""
+    dosen_page.hal_kelas_bimbingan(_id_aktif)
+
+
 # Definisi halaman per grup. Kunci = label grup, nilai = list (judul, fungsi).
 GRUP_MENU = {
     "Utama": [
@@ -2231,6 +2239,7 @@ GRUP_MENU = {
         ("📊 Statistik Nilai", hal_statistik),
     ],
     "Lainnya": [
+        ("🏫 Kelas Bimbingan", hal_kelas_bimbingan),
         ("🎓 Syarat Lulus UMS", hal_syarat_lulus),
         ("⚙️ Pengaturan", hal_pengaturan),
         ("💾 Data", hal_data),
@@ -2250,6 +2259,7 @@ SLUG_HALAMAN = {
     "🔁 Simulasi Ulang Nilai": "simulasi-ulang-nilai",
     "🎯 Target Saya": "target-saya",
     "📊 Statistik Nilai": "statistik-nilai",
+    "🏫 Kelas Bimbingan": "kelas-bimbingan",
     "🎓 Syarat Lulus UMS": "syarat-lulus-ums",
     "⚙️ Pengaturan": "pengaturan",
     "💾 Data": "data",
@@ -2262,6 +2272,92 @@ HALAMAN = {
     for grup in GRUP_MENU.values()
     for judul, fungsi in grup
 }
+
+# ---------------------------------------------------------------------------
+# HALAMAN SISI DOSEN (DOSEN WALI) — aksen hijau teal
+# ---------------------------------------------------------------------------
+GRUP_MENU_DOSEN = {
+    "UTAMA": [
+        ("🏠 Beranda Dosen", "beranda_dosen"),
+        ("📊 Ringkasan Kelas", "ringkasan_kelas"),
+    ],
+    "KELAS": [
+        ("🏫 Kelas Bimbingan", "kelas_bimbingan_dosen"),
+        ("👥 Daftar Mahasiswa", "daftar_mahasiswa"),
+    ],
+    "PANTAU": [
+        ("🚦 Lampu Lalu Lintas", "lampu_lalu_lintas"),
+    ],
+    "LAINNYA": [
+        ("⚙️ Pengaturan", "pengaturan_dosen"),
+    ],
+}
+
+SLUG_HALAMAN_DOSEN = {
+    "🏠 Beranda Dosen": "beranda-dosen",
+    "📊 Ringkasan Kelas": "ringkasan-kelas",
+    "🏫 Kelas Bimbingan": "kelas-bimbingan-dosen",
+    "👥 Daftar Mahasiswa": "daftar-mahasiswa",
+    "🚦 Lampu Lalu Lintas": "lampu-lalu-lintas",
+    "⚙️ Pengaturan": "pengaturan-dosen",
+}
+
+
+def _halaman_dosen_beranda() -> None:
+    dosen_page.hal_beranda_dosen(_id_aktif, _pengguna_aktif.get("nama") or "")
+
+
+def _halaman_dosen_ringkasan() -> None:
+    dosen_page.hal_ringkasan_kelas(_id_aktif)
+
+
+def _halaman_dosen_kelas() -> None:
+    dosen_page.hal_kelas_bimbingan_dosen(_id_aktif)
+
+
+def _halaman_dosen_daftar() -> None:
+    dosen_page.hal_daftar_mahasiswa(_id_aktif)
+
+
+def _halaman_dosen_detail() -> None:
+    dosen_page.hal_detail_mahasiswa(_id_aktif)
+
+
+def _halaman_dosen_lampu() -> None:
+    dosen_page.hal_lampu_lalu_lintas(_id_aktif)
+
+
+def _halaman_dosen_pengaturan() -> None:
+    dosen_page.hal_pengaturan_dosen(_id_aktif)
+
+
+HALAMAN_DOSEN = {
+    "beranda_dosen": st.Page(
+        _halaman_dosen_beranda, title="🏠 Beranda Dosen",
+        url_path=SLUG_HALAMAN_DOSEN["🏠 Beranda Dosen"], default=True),
+    "ringkasan_kelas": st.Page(
+        _halaman_dosen_ringkasan, title="📊 Ringkasan Kelas",
+        url_path=SLUG_HALAMAN_DOSEN["📊 Ringkasan Kelas"]),
+    "kelas_bimbingan_dosen": st.Page(
+        _halaman_dosen_kelas, title="🏫 Kelas Bimbingan",
+        url_path=SLUG_HALAMAN_DOSEN["🏫 Kelas Bimbingan"]),
+    "daftar_mahasiswa": st.Page(
+        _halaman_dosen_daftar, title="👥 Daftar Mahasiswa",
+        url_path=SLUG_HALAMAN_DOSEN["👥 Daftar Mahasiswa"]),
+    "detail_mahasiswa": st.Page(
+        _halaman_dosen_detail, title="👁️ Detail Mahasiswa",
+        url_path="detail-mahasiswa"),
+    "lampu_lalu_lintas": st.Page(
+        _halaman_dosen_lampu, title="🚦 Lampu Lalu Lintas",
+        url_path=SLUG_HALAMAN_DOSEN["🚦 Lampu Lalu Lintas"]),
+    "pengaturan_dosen": st.Page(
+        _halaman_dosen_pengaturan, title="⚙️ Pengaturan",
+        url_path=SLUG_HALAMAN_DOSEN["⚙️ Pengaturan"]),
+}
+
+# Dipakai dosen_page untuk berpindah halaman tanpa nama halaman di dalam file.
+dosen_page.HALAMAN_DOSEN = HALAMAN_DOSEN
+
 
 # ---------------------------------------------------------------------------
 # SESI LOGIN, MODE TAMU, DAN PENGALIHAN PERAN
@@ -2361,20 +2457,52 @@ def tampilkan_identitas_sidebar() -> None:
             _keluar()
 
 
-# Halaman sementara dosen (dasbor lengkap dikerjakan terpisah).
+# ---------------------------------------------------------------------------
+# NAVIGASI SISI DOSEN (DOSEN WALI)
+# ---------------------------------------------------------------------------
 if _peran_aktif == auth.PERAN_DOSEN:
-    tampilkan_header()
-    with st.container(key="dasbor_dosen_sementara"):
-        st.title("Dasbor dosen (segera hadir)")
-        st.markdown(
-            f"Halo, **{_pengguna_aktif.get('nama') or _id_aktif}** "
-            f"(username: `{_id_aktif}`). Halaman ini masih dalam "
-            "pengembangan."
+    with st.container(key="dosen_shell"):
+        dosen_page.pasang_gaya_dosen()
+        tampilkan_identitas_sidebar()
+        if os.path.exists(SIDEBAR_LOGO_UMS):
+            st.sidebar.image(SIDEBAR_LOGO_UMS, width="stretch")
+        cari_dosen = st.sidebar.text_input(
+            "Cari menu", placeholder="Ketik nama menu…", key="cari_menu_dosen")
+        semua_judul_dosen = {
+            judul: nama for judul_grup in GRUP_MENU_DOSEN.values()
+            for judul, nama in judul_grup
+        }
+        ada_hasil_dosen = False
+        for nama_grup, daftar in GRUP_MENU_DOSEN.items():
+            cocok = [(judul, nama) for judul, nama in daftar
+                     if not cari_dosen.strip()
+                     or cari_dosen.strip().lower() in judul.lower()]
+            if not cocok:
+                continue
+            ada_hasil_dosen = True
+            st.sidebar.markdown(f"**{nama_grup}**")
+            for judul, nama in cocok:
+                if st.sidebar.button(
+                        judul, key=f"nav_dosen_{nama}", width="stretch"):
+                    st.switch_page(HALAMAN_DOSEN[nama])
+        if not ada_hasil_dosen:
+            st.sidebar.caption("Menu tidak ditemukan.")
+
+        # Halaman Detail tidak tampil di menu sidebar, tetapi tetap
+        # didaftarkan di navigasi supaya st.switch_page bisa membukanya.
+        peta_navigasi_dosen = {
+            nama_grup: [HALAMAN_DOSEN[nama] for _, nama in daftar]
+            for nama_grup, daftar in GRUP_MENU_DOSEN.items()
+        }
+        peta_navigasi_dosen["KELAS"].append(
+            HALAMAN_DOSEN["detail_mahasiswa"])
+        halaman_dosen = st.navigation(
+            peta_navigasi_dosen,
+            position="hidden",
         )
-        st.info("Fitur dasbor dosen yang lengkap akan tersedia di "
-                "pembaruan berikutnya.")
-        if st.button("🚪 Keluar", key="tombol_keluar_dosen", type="primary"):
-            _keluar()
+        tampilkan_header()
+        pesan_flash()
+        halaman_dosen.run()
     st.stop()
 
 # Identitas akun/tamu + tombol Keluar di sidebar.

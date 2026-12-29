@@ -1093,3 +1093,301 @@ def salin_data_akademik(sumber, tujuan) -> None:
             "INSERT OR IGNORE INTO batas_sks (id, batas_maks, batas_normal) "
             "VALUES (1, 24, 20)"
         )
+
+
+# ---------------------------------------------------------------------------
+# KELAS BIMBINGAN DOSEN WALI (tabel baru, terpisah dari data akademik)
+# ---------------------------------------------------------------------------
+# Tabel: kelas, keanggotaan, jejak_akses, ambang_peringatan. Semua disimpan
+# di database utama (db.path_utama()) karena dipakai lintas akun mahasiswa
+# dan dosen. Tabel lama tidak diubah.
+def siapkan_tabel_kelas(db_path=None) -> None:
+    """Membuat tabel kelas, keanggotaan, jejak_akses, ambang_peringatan."""
+    with koneksi(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS kelas (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                dosen        TEXT NOT NULL,
+                nama         TEXT NOT NULL,
+                tahun_ajaran TEXT NOT NULL DEFAULT '',
+                kode         TEXT NOT NULL UNIQUE,
+                terbuka      INTEGER NOT NULL DEFAULT 1,
+                dibuat       TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS keanggotaan (
+                kelas_id    INTEGER NOT NULL
+                            REFERENCES kelas(id) ON DELETE CASCADE,
+                nim         TEXT NOT NULL,
+                status      TEXT NOT NULL DEFAULT 'menunggu',
+                persetujuan INTEGER NOT NULL DEFAULT 0,
+                waktu       TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (kelas_id, nim)
+            );
+            CREATE TABLE IF NOT EXISTS jejak_akses (
+                id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                dosen     TEXT NOT NULL,
+                mahasiswa TEXT NOT NULL,
+                halaman   TEXT NOT NULL,
+                waktu     TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS ambang_peringatan (
+                kelas_id           INTEGER PRIMARY KEY
+                                   REFERENCES kelas(id) ON DELETE CASCADE,
+                ipk_merah          REAL NOT NULL DEFAULT 2.00,
+                ipk_kuning         REAL NOT NULL DEFAULT 2.75,
+                turun_merah        INTEGER NOT NULL DEFAULT 3,
+                turun_kuning       INTEGER NOT NULL DEFAULT 2,
+                sks_per_semester   REAL NOT NULL DEFAULT 20.0,
+                sks_tertinggal_merah REAL NOT NULL DEFAULT 12.0,
+                selisih_target_kuning REAL NOT NULL DEFAULT 0.5
+            );
+            """
+        )
+
+
+def buat_kelas(dosen: str, nama: str, tahun_ajaran: str, kode: str,
+               db_path=None) -> int:
+    """Membuat kelas baru; mengembalikan id kelas."""
+    from datetime import datetime, timezone
+    waktu = datetime.now(timezone.utc).isoformat()
+    with koneksi(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO kelas (dosen, nama, tahun_ajaran, kode, terbuka, "
+            "dibuat) VALUES (?, ?, ?, ?, 1, ?)",
+            (str(dosen or "").strip().lower(), str(nama or "").strip(),
+             str(tahun_ajaran or "").strip(), str(kode or "").strip().upper(),
+             waktu),
+        )
+        return int(cur.lastrowid)
+
+
+def ambil_kelas(kelas_id: int, db_path=None) -> dict | None:
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, dosen, nama, tahun_ajaran, kode, terbuka, dibuat "
+            "FROM kelas WHERE id = ?", (int(kelas_id),),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def ambil_kelas_kode(kode: str, db_path=None) -> dict | None:
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, dosen, nama, tahun_ajaran, kode, terbuka, dibuat "
+            "FROM kelas WHERE UPPER(kode) = UPPER(?)",
+            (str(kode or "").strip(),),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def daftar_kelas_dosen(dosen: str, db_path=None) -> list[dict]:
+    with koneksi(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, dosen, nama, tahun_ajaran, kode, terbuka, dibuat "
+            "FROM kelas WHERE dosen = ? ORDER BY id",
+            (str(dosen or "").strip().lower(),),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def perbarui_kelas(kelas_id: int, dosen: str, nama: str | None = None,
+                   tahun_ajaran: str | None = None,
+                   kode: str | None = None,
+                   terbuka: bool | None = None, db_path=None) -> bool:
+    """Mengubah kelas hanya bila milik dosen tersebut. True bila berubah."""
+    lama = ambil_kelas(kelas_id, db_path)
+    if not lama or lama["dosen"] != str(dosen or "").strip().lower():
+        return False
+    nama_baru = lama["nama"] if nama is None else str(nama).strip()
+    tahun_baru = (lama["tahun_ajaran"] if tahun_ajaran is None
+                  else str(tahun_ajaran).strip())
+    kode_baru = (lama["kode"] if kode is None
+                 else str(kode).strip().upper())
+    terbuka_baru = lama["terbuka"] if terbuka is None else int(bool(terbuka))
+    try:
+        with koneksi(db_path) as conn:
+            conn.execute(
+                "UPDATE kelas SET nama = ?, tahun_ajaran = ?, kode = ?, "
+                "terbuka = ? WHERE id = ? AND dosen = ?",
+                (nama_baru, tahun_baru, kode_baru, terbuka_baru,
+                 int(kelas_id), str(dosen or "").strip().lower()),
+            )
+        return True
+    except sqlite3.IntegrityError:
+        return False
+
+
+def ajukan_keanggotaan(kelas_id: int, nim: str, persetujuan: bool,
+                       db_path=None) -> dict:
+    """Mengajukan diri ke kelas (status 'menunggu') dengan persetujuan eksplisit.
+
+    Mahasiswa yang sudah 'aktif' atau 'menunggu' tidak bisa mengajukan ulang;
+    mahasiswa yang 'keluar'/'ditolak' boleh mengajukan lagi.
+    """
+    from datetime import datetime, timezone
+    nim_bersih = str(nim or "").strip().upper()
+    waktu = datetime.now(timezone.utc).isoformat()
+    if not nim_bersih:
+        return {"ok": False, "pesan": "NIM tidak valid."}
+    if not persetujuan:
+        return {"ok": False, "pesan": "Kamu harus menyetujui data yang "
+                                      "dibagikan terlebih dahulu."}
+    with koneksi(db_path) as conn:
+        lama = conn.execute(
+            "SELECT status FROM keanggotaan WHERE kelas_id = ? AND nim = ?",
+            (int(kelas_id), nim_bersih),
+        ).fetchone()
+        if lama and lama["status"] in ("aktif", "menunggu"):
+            return {"ok": False, "pesan": "Kamu sudah terdaftar di kelas ini "
+                                          f"(status: {lama['status']})."}
+        conn.execute(
+            "INSERT INTO keanggotaan (kelas_id, nim, status, persetujuan, "
+            "waktu) VALUES (?, ?, 'menunggu', 1, ?) "
+            "ON CONFLICT(kelas_id, nim) DO UPDATE SET status = 'menunggu', "
+            "persetujuan = 1, waktu = excluded.waktu",
+            (int(kelas_id), nim_bersih, waktu),
+        )
+    return {"ok": True, "status": "menunggu"}
+
+
+def ambil_keanggotaan(kelas_id: int, nim: str, db_path=None) -> dict | None:
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT kelas_id, nim, status, persetujuan, waktu "
+            "FROM keanggotaan WHERE kelas_id = ? AND nim = ?",
+            (int(kelas_id), str(nim or "").strip().upper()),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def daftar_anggota_kelas(kelas_id: int, status: str = "aktif",
+                         db_path=None) -> list[dict]:
+    with koneksi(db_path) as conn:
+        rows = conn.execute(
+            "SELECT kelas_id, nim, status, persetujuan, waktu "
+            "FROM keanggotaan WHERE kelas_id = ? AND status = ? "
+            "ORDER BY waktu, nim",
+            (int(kelas_id), str(status or "aktif").strip().lower()),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def ubah_status_keanggotaan(kelas_id: int, nim: str, status_baru: str,
+                            db_path=None) -> bool:
+    """Mengubah status keanggotaan (menunggu/aktif/keluar/ditolak)."""
+    status_baku = str(status_baru or "").strip().lower()
+    if status_baku not in ("menunggu", "aktif", "keluar", "ditolak"):
+        return False
+    with koneksi(db_path) as conn:
+        cur = conn.execute(
+            "UPDATE keanggotaan SET status = ? WHERE kelas_id = ? AND nim = ?",
+            (status_baku, int(kelas_id), str(nim or "").strip().upper()),
+        )
+        return cur.rowcount > 0
+
+
+def dosen_dari_kelas(kelas_id: int, db_path=None) -> str:
+    kelas = ambil_kelas(kelas_id, db_path)
+    return kelas["dosen"] if kelas else ""
+
+
+def kelas_mahasiswa(nim: str, db_path=None) -> list[dict]:
+    """Daftar kelas yang diikuti/diajukan mahasiswa beserta nama dosen."""
+    with koneksi(db_path) as conn:
+        rows = conn.execute(
+            "SELECT k.id, k.dosen, k.nama, k.tahun_ajaran, k.kode, k.terbuka, "
+            "k.dibuat, a.status, a.persetujuan, a.waktu "
+            "FROM keanggotaan a JOIN kelas k ON k.id = a.kelas_id "
+            "WHERE a.nim = ? AND a.status IN ('menunggu', 'aktif', 'ditolak') "
+            "ORDER BY a.waktu DESC, k.id DESC",
+            (str(nim or "").strip().upper(),),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def catat_jejak_akses(dosen: str, mahasiswa: str, halaman: str,
+                      db_path=None) -> None:
+    """Mencatat setiap pembukaan data mahasiswa oleh dosen."""
+    from datetime import datetime, timezone
+    waktu = datetime.now(timezone.utc).isoformat()
+    with koneksi(db_path) as conn:
+        conn.execute(
+            "INSERT INTO jejak_akses (dosen, mahasiswa, halaman, waktu) "
+            "VALUES (?, ?, ?, ?)",
+            (str(dosen or "").strip().lower(),
+             str(mahasiswa or "").strip().upper(),
+             str(halaman or "").strip(), waktu),
+        )
+
+
+def jejak_akses_untuk_mahasiswa(nim: str, db_path=None) -> list[dict]:
+    """Riwayat siapa yang membuka data mahasiswa ini, terbaru dulu."""
+    with koneksi(db_path) as conn:
+        rows = conn.execute(
+            "SELECT dosen, mahasiswa, halaman, waktu FROM jejak_akses "
+            "WHERE mahasiswa = ? ORDER BY waktu DESC, id DESC",
+            (str(nim or "").strip().upper(),),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def jejak_akses_dosen(dosen: str, batas: int = 20,
+                      db_path=None) -> list[dict]:
+    with koneksi(db_path) as conn:
+        rows = conn.execute(
+            "SELECT dosen, mahasiswa, halaman, waktu FROM jejak_akses "
+            "WHERE dosen = ? ORDER BY waktu DESC, id DESC LIMIT ?",
+            (str(dosen or "").strip().lower(), int(batas)),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+# --- Ambang peringatan per kelas -------------------------------------------
+def ambil_ambang_peringatan(kelas_id: int, db_path=None) -> dict:
+    """Ambang peringatan kelas (default bawaan bila belum disimpan)."""
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT ipk_merah, ipk_kuning, turun_merah, turun_kuning, "
+            "sks_per_semester, sks_tertinggal_merah, selisih_target_kuning "
+            "FROM ambang_peringatan WHERE kelas_id = ?", (int(kelas_id),),
+        ).fetchone()
+    if not row:
+        return {}
+    return {k: (int(row[k]) if k in ("turun_merah", "turun_kuning")
+                else float(row[k]))
+            for k in row.keys()}
+
+
+def simpan_ambang_peringatan(kelas_id: int, ambang: dict, db_path=None) -> None:
+    """Menyimpan ambang peringatan untuk satu kelas."""
+    import lampu
+    a = lampu.ambang_lengkap(ambang)
+    with koneksi(db_path) as conn:
+        conn.execute(
+            "INSERT INTO ambang_peringatan (kelas_id, ipk_merah, ipk_kuning, "
+            "turun_merah, turun_kuning, sks_per_semester, "
+            "sks_tertinggal_merah, selisih_target_kuning) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(kelas_id) DO UPDATE SET "
+            "ipk_merah = excluded.ipk_merah, "
+            "ipk_kuning = excluded.ipk_kuning, "
+            "turun_merah = excluded.turun_merah, "
+            "turun_kuning = excluded.turun_kuning, "
+            "sks_per_semester = excluded.sks_per_semester, "
+            "sks_tertinggal_merah = excluded.sks_tertinggal_merah, "
+            "selisih_target_kuning = excluded.selisih_target_kuning",
+            (int(kelas_id), float(a["ipk_merah"]),
+             float(a["ipk_kuning"]), int(a["turun_merah"]),
+             int(a["turun_kuning"]), float(a["sks_per_semester"]),
+             float(a["sks_tertinggal_merah"]),
+             float(a["selisih_target_kuning"])),
+        )
+
+
+def reset_ambang_peringatan(kelas_id: int, db_path=None) -> None:
+    with koneksi(db_path) as conn:
+        conn.execute(
+            "DELETE FROM ambang_peringatan WHERE kelas_id = ?",
+            (int(kelas_id),),
+        )

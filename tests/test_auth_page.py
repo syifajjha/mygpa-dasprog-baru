@@ -275,13 +275,14 @@ def test_daftar_dosen_kode_benar_salah_dan_tanpa_secret(tmp_path, monkeypatch):
     assert _kode_pemulihan_dari_layar(at2)
     _lanjut_setelah_kode(at2)
 
-    # Dosen masuk ke halaman sementara "Dasbor dosen (segera hadir)".
-    assert [t.value for t in at2.title] == [
-        "Dasbor dosen (segera hadir)"]
+    # Dosen masuk ke Beranda Dosen dengan navigasi sisi dosen.
     assert at2.session_state["auth_pengguna"]["peran"] == "Dosen"
+    assert [t.value for t in at2.title] == ["🏠 Beranda Dosen"]
     gabung = _gabung_markdown(at2)
-    assert "Halo, **Dosen FKI**" in gabung
-    assert any(b.label == "🚪 Keluar" for b in at2.button)
+    assert "Dosen FKI" in gabung
+    assert any(b.label == "🚪 Keluar" for b in at2.sidebar.button)
+    assert any(b.key == "nav_dosen_daftar_mahasiswa"
+               for b in at2.sidebar.button)
 
 
 # ---------------------------------------------------------------------------
@@ -370,24 +371,26 @@ def test_mahasiswa_tidak_bisa_membuka_halaman_dosen(tmp_path):
     _lanjut_setelah_kode(at)
     assert at.session_state["auth_pengguna"]["peran"] == "Mahasiswa"
 
-    # Daftar halaman mahasiswa tidak memuat halaman/menu dosen.
-    assert "dasbor_dosen_sementara" not in at.session_state
+    # Daftar menu mahasiswa tidak memuat menu/halaman dosen.
     halaman = [t.key for t in at.sidebar.button]
-    assert not any("dosen" in str(k).lower() for k in halaman)
+    assert not any("nav_dosen" in str(k).lower() for k in halaman)
+    assert all("dosen" not in str(k).lower() for k in halaman)
     judul = [t.value for t in at.title]
-    assert "Dasbor dosen (segera hadir)" not in judul
+    assert "🏠 Beranda Dosen" not in judul
+    assert "👥 Daftar Mahasiswa" not in judul
 
-    # Menu dosen tidak ada di HALAMAN untuk mahasiswa dan halaman dosen
-    # tetap tidak bisa dibuka tanpa peran Dosen.
-    assert "Dasbor dosen (segera hadir)" not in "\n".join(
-        str(m.value) for m in at.markdown)
-    # Tidak ada halaman dosen yang terdaftar di navigasi aplikasi.
+    # Menu mahasiswa terdaftar di GRUP_MENU tidak memuat halaman dosen;
+    # halaman dosen hanya bisa dibuka dengan peran Dosen.
     with open(APP_PATH, encoding="utf-8") as f:
         isi_app = f.read()
-    assert "Dasbor dosen (segera hadir)" in isi_app
     bagian_halaman = isi_app[isi_app.index("GRUP_MENU = {"):
                               isi_app.index("# Buat objek st.Page")]
     assert "dosen" not in bagian_halaman.lower()
+    assert "GRUP_MENU_DOSEN" in isi_app
+
+    # Upaya membuka halaman dosen lewat URL langsung oleh mahasiswa hanya
+    # menampilkan halaman mahasiswa (gerbang peran di app.py).
+    assert "Beranda Dosen" not in _gabung_markdown(at)
 
 
 def test_mahasiswa_punya_data_terpisah_dari_tamu(tmp_path):

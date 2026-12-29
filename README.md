@@ -15,8 +15,13 @@ tetap memakai **mode tamu "Coba tanpa akun"** yang menyimpan kode data di URL
 ├── auth_page.py              # halaman masuk/daftar/lupa password + gaya
 ├── calc.py                   # fungsi perhitungan murni (tanpa Streamlit)
 ├── db.py                     # koneksi & operasi SQLite (data akademik)
+├── kelas.py                  # kelas bimbingan dosen wali + hak akses server
+├── lampu.py                  # logika murni status Lampu Lalu Lintas
+├── dosen_page.py             # halaman sisi dosen + mahasiswa Kelas Bimbingan
 ├── excel_export.py           # ekspor rekap Excel
 ├── pdf_export.py             # ekspor rekap PDF
+├── tools/
+│   └── seed_demo.py          # pengisi DATA PALSU untuk uji lokal saja
 ├── requirements.txt          # dependensi utama
 ├── requirements-dev.txt      # dependensi pengujian (pytest)
 ├── .streamlit/
@@ -82,10 +87,9 @@ tetap memakai **mode tamu "Coba tanpa akun"** yang menyimpan kode data di URL
   membawa kode tamu di URL (`?tamu=...`) dan database tamu berisi data,
   aplikasi menawarkan sekali **"Pindahkan data tamu ke akunku?"** lalu
   menyalin datanya ke akun.
-- Dosen yang berhasil masuk melihat halaman sementara **"Dasbor dosen (segera
-  hadir)"** berisi sapaan dan tombol **Keluar**. Dasbor dosen lengkap
-  dikerjakan terpisah.
 - Sidebar menampilkan nama, peran, dan tombol **Keluar**.
+- Sisi **dosen** saat ini berisi Tahap 1 dasbor dosen wali (lihat bagian
+  di bawah).
 
 ### Kode undangan dosen
 
@@ -117,6 +121,93 @@ Cara mengisi di **Streamlit Community Cloud**:
 Berkas `.streamlit/secrets.toml` sudah masuk `.gitignore` dan **tidak boleh
 di-commit**. Jangan menaruh kode atau rahasia apa pun di repositori.
 
+## Sisi dosen wali (Tahap 1 dari 3)
+
+Dosen yang masuk memakai **username + password** melihat menu dengan aksen
+hijau teal: **UTAMA** (Beranda Dosen, Ringkasan Kelas), **KELAS** (Kelas
+Bimbingan, Daftar Mahasiswa), **PANTAU** (Lampu Lalu Lintas), dan
+**LAINNYA** (Pengaturan). Semua halaman dosen menampilkan catatan:
+*"Data diisi sendiri oleh mahasiswa, bukan data resmi BAAK. Jangan
+dijadikan dasar keputusan resmi."*
+
+### Prinsip privasi (berlaku semua tahap)
+
+- **Opt-in:** dosen hanya bisa melihat data mahasiswa yang berstatus
+  **aktif** di kelas miliknya. Mahasiswa bergabung dengan memasukkan kode
+  kelas dan mencentang persetujuan eksplisit (data yang dibagikan: profil,
+  nilai, target, skenario).
+- Mahasiswa bisa **keluar dari kelas** kapan saja; setelah itu dosen
+  langsung tidak bisa melihat datanya.
+- Dosen **hanya melihat**; tidak ada fitur dosen yang mengubah/menghapus
+  data mahasiswa.
+- Setiap pembukaan halaman **Detail** dicatat ke tabel `jejak_akses`
+  (dosen, mahasiswa, halaman, waktu), dan mahasiswa bisa melihat daftarnya
+  di menu **Kelas Bimbingan**.
+- Tidak ada **peringkat** antarmahasiswa; hanya status dan sebaran.
+- Ringkasan agregat (rata-rata, sebaran predikat, tren IP kelas) hanya
+  tampil bila anggota aktif **minimal 5 orang**; jika kurang tampil
+  *"Data belum cukup untuk ringkasan kelas"*.
+- Pemeriksaan hak akses ada di **sisi server** (`kelas.py`), bukan hanya
+  menyembunyikan menu.
+
+### Menu mahasiswa "Kelas Bimbingan"
+
+Ada di grup **Lainnya** pada menu mahasiswa: isian kode kelas, layar
+persetujuan, status (menunggu / aktif / ditolak), nama dosen wali dan
+kelasnya, tombol **Keluar dari kelas**, serta tabel *"Siapa yang membuka
+datamu dan kapan"*.
+
+### Fitur dosen Tahap 1
+
+1. **Beranda Dosen** — kartu *"Perlu perhatian hari ini"*: jumlah status
+   merah, kuning, permintaan bergabung yang menunggu, dan mahasiswa yang
+   belum mengisi data; tiap kartu punya tombol menuju halaman terkait.
+   Bila belum ada kelas tampil ajakan membuat kelas pertama.
+2. **Kelas Bimbingan** — buat kelas (nama, tahun ajaran), kode kelas acak
+   6 karakter kapital/angka tanpa karakter ambigu (0/O, 1/I), buat ulang
+   kode, buka/tutup pendaftaran, daftar permintaan bergabung (Setujui /
+   Tolak), dan daftar anggota aktif dengan tombol Keluarkan.
+3. **Daftar Mahasiswa** — tabel nama, NIM, IPK, IP terakhir, SKS lulus,
+   status lampu, waktu pembaruan terakhir; pencarian & filter status.
+   Memilih mahasiswa membuka **Detail** (hanya baca): grafik tren IP per
+   semester, nilai per semester, target vs capaian, syarat lulus yang belum
+   terpenuhi (memakai fungsi `calc.py`). Pembukaan Detail dicatat ke
+   `jejak_akses`.
+4. **Lampu Lalu Lintas** — status Hijau/Kuning/Merah + alasan tertulis dan
+   legenda. Aturan bawaan (bisa diubah di Pengaturan per kelas):
+   - **Merah:** IPK < 2,00 atau IP turun 3 semester berturut-turut atau
+     SKS lulus tertinggal >= 12 SKS dari rencana.
+   - **Kuning:** IPK < 2,75 atau IP turun 2 semester berturut-turut atau
+     IPK tertinggal >= 0,50 dari target.
+   - **Hijau:** selain itu. **Belum ada data:** belum punya nilai.
+5. **Ringkasan Kelas** — jumlah anggota, rata-rata IPK, sebaran predikat
+   (grafik), tren rata-rata IP kelas per semester (minimal 5 anggota).
+6. **Pengaturan** — ambang peringatan per kelas dengan tombol
+   *"Kembalikan ke bawaan"*.
+
+### Tabel database baru (terpisah dari tabel lama)
+
+Seluruh tabel kelas berada di database utama (`mygpa.db`, atau path
+`MYGPA_DB`): `kelas`, `keanggotaan`, `jejak_akses`, `ambang_peringatan`.
+Tabel lama tidak diubah.
+
+### Data demo PALSU (hanya untuk uji lokal)
+
+`tools/seed_demo.py` mengisi 9 mahasiswa **palsu** ("Mahasiswa Contoh 1..9",
+NIM palsu `T000000001..T000000009`) dengan nilai bervariasi supaya semua
+status lampu terlihat (8 aktif + 1 permintaan menunggu), satu dosen palsu
+(`dosen.demo` / `dosen12345`), dan satu kelas demo.
+
+> **PERINGATAN:** skrip ini **tidak berjalan otomatis**, semua datanya
+> PALSU, dan hanya untuk uji lokal. Jangan menjalankan di database produksi
+> dan jangan memakai data mahasiswa asli.
+
+```bash
+python tools/seed_demo.py
+# atau dengan database terpisah:
+python tools/seed_demo.py --db /path/uji.db --dosen dosen.demo
+```
+
 ## Penyimpanan & batasan
 
 - Akun, sesi, dan data tamu berada di SQLite `mygpa.db` (atau path dari
@@ -137,10 +228,11 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Uji mencakup `tests/test_auth.py` (fungsi auth: daftar, login, kunci 5×,
-hash password, kode undangan, pemulihan password, token sesi) dan
-`tests/test_auth_page.py` (AppTest: halaman masuk/daftar, login, penguncian,
-dosen, lupa password, mode tamu, pemisahan peran).
+Uji mencakup `tests/test_auth.py` (fungsi auth), `tests/test_auth_page.py`
+(AppTest halaman masuk/daftar, login, kunci 5×, mode tamu, pemisahan peran),
+`tests/test_dosen.py` (lampu, kode kelas, persetujuan, hak akses sisi server,
+jejak akses, minimal 5 anggota), dan `tests/test_dosen_page.py` (AppTest
+halaman dosen + menu mahasiswa Kelas Bimbingan).
 
 ## Menu di sidebar (setelah login atau mode tamu)
 
