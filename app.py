@@ -13,6 +13,7 @@ Jalankan: streamlit run app.py
 
 from __future__ import annotations
 
+import json
 import os
 
 import altair as alt
@@ -29,6 +30,7 @@ import jalur
 import pdf_export
 import perwalian
 import tindak
+import ui_komponen
 
 # Pastikan modul calc terbaru dipakai (di Streamlit Cloud, modul yang sudah
 # ter-cache kadang belum memuat fungsi baru setelah redeploy).
@@ -61,6 +63,7 @@ def _siapkan_semua_tabel() -> None:
     db.siapkan_tabel_tugas_akhir()
     # Tabel kelas bimbingan hanya di database utama (lintas akun).
     db.siapkan_tabel_kelas(db.path_utama())
+    db.siapkan_kolom_kelas_baru(db.path_utama())
 
 # ---------------------------------------------------------------------------
 # BANNER HEADER
@@ -593,6 +596,10 @@ def hal_beranda() -> None:
                              key="beranda_ke_meja_perwalian"):
                     st.switch_page(HALAMAN["📨 Meja Perwalian"])
 
+    if _peran_aktif != auth.PERAN_TAMU:
+        if st.button("🔐 Keamanan Akun (ganti sandi)", key="beranda_ke_akun"):
+            st.switch_page(HALAMAN["🔐 Keamanan Akun"])
+
     st.caption("Angka aturan mengikuti menu Pengaturan. Cek ulang ke BAAK UMS "
                "sebelum dipakai untuk keputusan.")
 
@@ -604,6 +611,13 @@ def hal_profil() -> None:
     st.title("👤 Profil")
     st.caption("Isi profil singkat dan target IPK kamu.")
     profil = db.ambil_profil()
+    if _peran_aktif != auth.PERAN_TAMU:
+        st.markdown(
+            f"- **Akun:** {_pengguna_aktif.get('nama', '-')}\n"
+            f"- **Peran:** {auth.label_peran(_peran_aktif)}\n"
+            f"- **ID login:** `{_id_aktif}`")
+        if st.button("🔐 Keamanan Akun (ganti sandi)", key="profil_ke_akun"):
+            st.switch_page(HALAMAN["🔐 Keamanan Akun"])
 
     # Pilihan fakultas & prodi dari daftar UMS (calc.FAKULTAS_PRODI).
     daftar_fak = calc.daftar_fakultas()
@@ -668,7 +682,7 @@ def hal_ip_semester() -> None:
                            key="semester_pilih")
     semester_id = nama_ke_id[pilihan]
 
-    kolom_tambah, kolom_hapus = st.columns([3, 1])
+    kolom_tambah, kolom_antara, kolom_hapus = st.columns([3, 2, 1])
     with kolom_tambah:
         with st.expander("＋ Tambah semester baru"):
             with st.form("form_tambah_semester", clear_on_submit=True):
@@ -686,6 +700,24 @@ def hal_ip_semester() -> None:
                     bersihkan_cache()
                     flash("sukses", f"Semester {nama_baru} ditambahkan.")
                     st.rerun()
+    with kolom_antara:
+        st.write("")
+        with st.expander("☀️ Tambah Semester Antara"):
+            nama_antara = st.text_input(
+                "Nama semester antara",
+                placeholder="Contoh: Semester Antara 2025/2026", key="nama_antara")
+            if st.button("☀️ Tambah semester antara",
+                         key="btn_tambah_antara", width="stretch"):
+                nm = nama_antara.strip() or "Semester Antara"
+                if nm in nama_ke_id:
+                    st.error("Nama semester sudah dipakai.")
+                else:
+                    db.tambah_semester(nm, jenis="antara")
+                    bersihkan_cache()
+                    flash("sukses", f"{nm} (semester antara) ditambahkan.")
+                    st.rerun()
+            st.caption("Semester antara dipakai untuk mengulang nilai D/E atau "
+                       "mengejar SKS; rekap menandainya terpisah.")
     with kolom_hapus:
         st.write("")
         if st.button("🗑️ Hapus semester ini", disabled=len(semester_list) <= 1,
@@ -698,7 +730,17 @@ def hal_ip_semester() -> None:
 
     # --- Tabel mata kuliah semester terpilih ------------------------------
     st.subheader(pilihan)
+    _sem_terpilih = next((x for x in semester_list if x["id"] == semester_id), {})
+    if _sem_terpilih.get("jenis") == "antara":
+        st.info("☀️ Semester antara — rekap IPK menandainya terpisah dan tetap "
+                "dihitung untuk IPK kumulatif.")
     mk_list = db.ambil_mata_kuliah(semester_id)
+    _mk_lain = {
+        calc.normalisasi_nama(m["nama"])
+        for sm in semester_list if sm["id"] != semester_id
+        for m in db.ambil_mata_kuliah(sm["id"])
+        if m["nama"]
+    }
 
     if mk_list:
         df = pd.DataFrame([{"Mata Kuliah": m["nama"], "SKS": m["sks"],
@@ -762,6 +804,22 @@ def hal_ip_semester() -> None:
     k3.metric("Total mutu", fmt(hasil["total_mutu"]))
     if hasil["ip"] is None:
         st.caption(hasil["pesan"])
+    # Peringatan beban SKS & ringkasan MK mengulang
+    batas = db.ambil_batas_beban()
+    beban_total = sum(float(m.get("sks") or 0) for m in mk_list)
+    status_beban = calc.status_beban_sks(beban_total, batas["batas_maks"],
+                                          batas["batas_normal"])
+    if status_beban["status"] == "Melebihi batas":
+        st.warning(f"⚠️ Total {beban_total:g} SKS melebihi batas maksimum "
+                   f"{batas['batas_maks']:g} SKS per semester di Pengaturan. "
+                   "Pertimbangkan mengurangi SKS atau sesuaikan batas.")
+    elif status_beban["status"] == "Normal":
+        st.caption(f"Total {beban_total:g} SKS masih dalam batas normal "
+                   f"({batas['batas_normal']:g} SKS).")
+    else:
+        st.caption(f"Total {beban_total:g} SKS di atas batas normal "
+                   f"({batas['batas_normal']:g}) tetapi masih di bawah batas "
+                   f"maksimum ({batas['batas_maks']:g}).")
 
 
 def _simpan_perubahan_editor(semester_id: int, df_edit: pd.DataFrame) -> None:
@@ -830,6 +888,12 @@ def hal_ipk_kumulatif() -> None:
         else:
             st.success("IPK kamu tepat di target.")
 
+    lulus_nilai = calc.total_sks_lulus(data, skala)
+    jumlah_diulang = calc.jumlah_mata_kuliah_diulang(data)
+    l1, l2 = st.columns(2)
+    l1.metric("SKS lulus (nilai bukan E)", f"{lulus_nilai:g}")
+    l2.metric("Mata kuliah diulang", jumlah_diulang)
+
     st.subheader("Rekap per semester")
     rekap = calc.rekap_semester(data, skala)
     if rekap:
@@ -840,6 +904,17 @@ def hal_ipk_kumulatif() -> None:
             "IPK Kumulatif": fmt(r["ipk"]),
         } for r in rekap])
         st.dataframe(df, hide_index=True, width="stretch")
+        grafik_ipk = df.copy()
+        grafik_ipk["IPK Kumulatif"] = pd.to_numeric(
+            grafik_ipk["IPK Kumulatif"], errors="coerce")
+        grafik_ipk["IP Semester"] = pd.to_numeric(
+            grafik_ipk["IP Semester"], errors="coerce")
+        st.bar_chart(
+            grafik_ipk.set_index("Semester")[["IP Semester", "IPK Kumulatif"]],
+            height=260)
+        st.download_button("⬇️ Unduh rekap IPK (CSV)",
+                           data=df.to_csv(index=False).encode("utf-8"),
+                           file_name="rekap_ipk_semester.csv", mime="text/csv")
     else:
         st.caption("Belum ada semester.")
 
@@ -851,7 +926,11 @@ def hal_ipk_kumulatif() -> None:
     bobot_maks = max(skala.values()) if skala else 4.0
     maks = calc.ipk_maksimum(cum["total_sks"], cum["total_mutu"], sks_depan,
                              bobot_maks)
-    st.metric("IPK maksimum", fmt(maks))
+    kmin = calc.ipk_maksimum(cum["total_sks"], cum["total_mutu"], sks_depan,
+                             min(skala.values()) if skala else 0.0)
+    c1, c2 = st.columns(2)
+    c1.metric("IPK maksimum", fmt(maks))
+    c2.metric("IPK minimum (semua nilai terendah)", fmt(kmin))
 
 
 # ===========================================================================
@@ -859,23 +938,44 @@ def hal_ipk_kumulatif() -> None:
 # ===========================================================================
 def hal_nilai_akhir() -> None:
     st.title("🧮 Nilai Akhir")
-    st.caption("Hitung nilai akhir dari komponen penilaian berbobot, lalu "
-               "lihat status kelulusan dan nilai minimum yang dibutuhkan.")
+    st.caption("Kalkulator nilai akhir dari komponen berbobot untuk banyak "
+               "mata kuliah. Simpan per MK, lalu kirim nilainya ke IP Semester.")
     pengaturan = db.ambil_pengaturan()
     skala = pengaturan["skala"]
     ambang = pengaturan["ambang"]
-    data_na = db.ambil_nilai_akhir()
+    daftar_mk = db.daftar_nilai_akhir_mk()
 
+    if daftar_mk:
+        k1, k2 = st.columns([2, 2])
+        pilihan_nama = {f"{m['nama_mk'] or '(tanpa nama)'} — {m['sks']:g} SKS": m["id"]
+                        for m in daftar_mk}
+        nama_terpilih = k1.selectbox("Pilih mata kuliah tersimpan",
+                                     list(pilihan_nama.keys()),
+                                     key="na_pilih_mk")
+        aktif_id = pilihan_nama[nama_terpilih]
+        if k2.button("➕ Tambah mata kuliah baru",
+                     key="na_tambah_mk_baru", width="stretch"):
+            st.session_state["na_id_aktif"] = None
+            st.session_state["na_nama"] = ""
+            st.session_state["na_sks"] = 3
+            st.rerun()
+        st.session_state["na_id_aktif"] = aktif_id
+    else:
+        st.session_state["na_id_aktif"] = None
+        st.session_state.setdefault("na_nama", "")
+        st.session_state.setdefault("na_sks", 3)
+
+    data_na = _data_nilai_akhir_aktif(daftar_mk)
+    st.subheader("Mata kuliah")
     c1, c2 = st.columns([3, 1])
-    nama_mk = c1.text_input("Nama mata kuliah (opsional)",
-                            value=data_na["nama_mk"], key="na_nama")
-    sks = c2.number_input("SKS", min_value=0, max_value=24,
-                          value=int(data_na["sks"] or 0), step=1, key="na_sks")
-    if (nama_mk != data_na["nama_mk"]
-            or int(sks) != int(data_na["sks"] or 0)):
-        db.simpan_nilai_akhir(nama_mk, sks, data_na["komponen"])
-        bersihkan_cache()
-        data_na = db.ambil_nilai_akhir()
+    nama_mk = c1.text_input("Nama mata kuliah", value=data_na["nama_mk"],
+                            key="na_nama")
+    sks = c2.number_input("SKS", min_value=0, max_value=12,
+                          value=int(data_na["sks"] or 0), step=1,
+                          key="na_sks")
+    if _nilai_akhir_berubah(nama_mk, sks, data_na):
+        _simpan_nilai_akhir_aktif(nama_mk, sks, data_na["komponen"])
+        st.rerun()
 
     st.subheader("Komponen penilaian")
     st.caption("Isi bobot persen dan nilai 0–100. Kosongkan nilai bila "
@@ -885,7 +985,6 @@ def hal_nilai_akhir() -> None:
          "Nilai (0-100)": (k.get("nilai") if k.get("nilai") is not None else None)}
         for k in data_na["komponen"]
     ], columns=["Komponen", "Bobot (%)", "Nilai (0-100)"])
-
     df_edit = st.data_editor(
         df_komp, num_rows="dynamic", hide_index=True, width="stretch",
         key="editor_komponen",
@@ -897,13 +996,16 @@ def hal_nilai_akhir() -> None:
                 "Nilai (0-100)", min_value=0, max_value=100, step=1),
         },
     )
-    komponen_baru = _komponen_dari_df(df_edit)
+    komponen_baru = _komponen_dari_df(df_komp if df_edit is None else df_edit)
     if komponen_baru != data_na["komponen"]:
-        db.simpan_nilai_akhir(nama_mk, sks, komponen_baru)
-        bersihkan_cache()
-        data_na = db.ambil_nilai_akhir()
+        _simpan_nilai_akhir_aktif(data_na["nama_mk"], data_na["sks"],
+                                  komponen_baru)
+        data_na = _data_nilai_akhir_aktif(db.daftar_nilai_akhir_mk())
+        komponen_aktif = data_na["komponen"]
+    else:
+        komponen_aktif = data_na["komponen"]
 
-    hasil = calc.hitung_nilai_akhir(data_na["komponen"])
+    hasil = calc.hitung_nilai_akhir(komponen_aktif)
     indeks = calc.konversi_huruf(hasil["nilai_akhir"], ambang) \
         if hasil["bobot_ada"] > 0 or hasil["nilai_akhir"] > 0 else calc.NILAI_KOSONG
     status = calc.status_kelulusan(hasil["nilai_akhir"], ambang,
@@ -911,11 +1013,10 @@ def hal_nilai_akhir() -> None:
 
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Nilai akhir", fmt(hasil["nilai_akhir"]))
-    k2.metric("Indeks huruf", indeks)
-    k3.metric("Status", status)
-    k4.metric("Total bobot", f"{hasil['total_bobot']:g}%")
+    k2.metric("Status", status)
+    k3.metric("Total bobot", f"{hasil['total_bobot']:g}%")
+    k4.metric("Indeks huruf", indeks)
 
-    # Peringatan bobot.
     if hasil["status_bobot"] == "pas":
         st.success(hasil["pesan_bobot"])
     elif hasil["status_bobot"] == "lebih":
@@ -924,6 +1025,23 @@ def hal_nilai_akhir() -> None:
         st.warning(hasil["pesan_bobot"])
     else:
         st.info(hasil["pesan_bobot"])
+
+    # Simulasi cepat: slider komponen nilai tanpa mengubah data
+    with st.expander("🎚️ Simulasi geser nilai (tidak mengubah data)"):
+        simulasi = []
+        for idx_k, k in enumerate(komponen_aktif):
+            nilai_awal = k.get("nilai") if k.get("nilai") is not None else 0
+            nilai_sim = st.slider(
+                f"Simulasi nilai {k.get('nama') or idx_k+1}",
+                0, 100, int(round(float(nilai_awal or 0))),
+                key=f"na_sim_{idx_k}")
+            simulasi.append({"nama": k.get("nama"), "bobot": k.get("bobot"),
+                              "nilai": nilai_sim})
+        hasil_sim = calc.hitung_nilai_akhir(simulasi)
+        s1, s2 = st.columns(2)
+        s1.metric("Nilai akhir simulasi", fmt(hasil_sim["nilai_akhir"]))
+        s2.metric("Huruf simulasi",
+                  calc.konversi_huruf(hasil_sim["nilai_akhir"], ambang))
 
     if hasil["rincian"]:
         st.subheader("Kontribusi tiap komponen")
@@ -937,19 +1055,93 @@ def hal_nilai_akhir() -> None:
         st.dataframe(df_rinci, hide_index=True, width="stretch")
 
     st.subheader("Nilai minimum yang dibutuhkan")
-    st.caption("Perkiraan nilai rata-rata pada komponen yang belum dinilai agar "
-               "mencapai tiap huruf nilai.")
-    baris = calc.nilai_minimum_dibutuhkan(data_na["komponen"], ambang, skala)
-    df_min = pd.DataFrame([{
+    st.caption("Perkiraan nilai rata-rata pada komponen yang belum dinilai "
+               "agar mencapai tiap huruf nilai.")
+    baris = calc.nilai_minimum_dibutuhkan(komponen_aktif, ambang, skala)
+    st.dataframe(pd.DataFrame([{
         "Huruf": b["huruf"],
         "Ambang": f"{b['ambang']:g}",
-        "Nilai minimum dibutuhkan": (
-            fmt(b["nilai_minimum"]) if b["status"] == "angka"
-            else ("0.00 (sudah tercapai)" if b["status"] == "tercapai"
-                  else ("tidak mungkin" if b["status"] == "tidak_mungkin"
-                        else "-"))),
-    } for b in baris])
-    st.dataframe(df_min, hide_index=True, width="stretch")
+        "Nilai minimum": (
+            fmt(b["nilai_minimum"]) if b["status"] == "nilai" and False
+            else (fmt(b["nilai_minimum"]) if b["status"] == "angka"
+                  else ("0.00 (sudah tercapai)" if b["status"] == "tercapai"
+                        else ("tidak mungkin" if b["status"] == "tidak_mungkin"
+                              else "-")))),
+    } for b in baris]), hide_index=True, width="stretch")
+
+    if hasil["bobot_ada"] > 0 and indeks != calc.NILAI_KOSONG:
+        st.divider()
+        st.subheader("Simpan ke IP Semester")
+        semester_list = db.ambil_semester()
+        if semester_list:
+            map_sem = {s["nama"]: s["id"] for s in semester_list}
+            sem_pilih = st.selectbox("Kirim nilai huruf ke semester",
+                                     list(map_sem.keys()), key="na_semester_tujuan")
+            if st.button("📨 Kirim ke IP Semester", key="na_kirim_semester"):
+                db.tambah_mata_kuliah(map_sem[sem_pilih],
+                                      data_na["nama_mk"] or "Mata kuliah",
+                                      data_na["sks"] or 3, indeks)
+                bersihkan_cache()
+                st.success(f"Nilai {indeks} untuk {data_na['nama_mk']} "
+                           f"ditambahkan ke {sem_pilih}.")
+                st.rerun()
+        else:
+            st.info("Belum ada semester. Tambahkan dulu di IP Semester.")
+
+    if daftar_mk:
+        with st.expander("🗂️ Daftar mata kuliah tersimpan"):
+            st.dataframe(pd.DataFrame([{
+                "Nama": m["nama_mk"],
+                "SKS": f"{m['sks']:g}",
+                "Huruf": (calc.konversi_huruf(
+                    calc.hitung_nilai_akhir(m["komponen"])["nilai_akhir"], ambang)
+                    if m["komponen"] else "-"),
+            } for m in daftar_mk]), hide_index=True, width="stretch")
+            label_hapus = {f"{m['nama_mk'] or '(tanpa nama)'} — {m['sks']} SKS": m["id"]
+                           for m in daftar_mk}
+            pilih_hapus = st.selectbox("Hapus mata kuliah dari daftar",
+                                       list(label_hapus.keys()), key="na_hapus_mk")
+            if st.button("🗑️ Hapus dari daftar", key="na_hapus_btn"):
+                db.hapus_nilai_akhir_mk(label_hapus[pilih_hapus])
+                st.session_state["na_id_aktif"] = None
+                st.rerun()
+
+
+def _data_nilai_akhir_aktif(daftar: list[dict]) -> dict:
+    aktif_id = st.session_state.get("na_id_aktif")
+    for m in daftar:
+        if m["id"] == aktif_id:
+            return {"id": m["id"], "nama_mk": m["nama_mk"],
+                    "sks": m["sks"], "komponen": m["komponen"]}
+    return {
+        "id": None,
+        "nama_mk": "",
+        "sks": 3.0,
+        "komponen": [
+            {"nama": "Tugas", "bobot": 20, "nilai": None},
+            {"nama": "Presensi", "bobot": 15, "nilai": None},
+            {"nama": "UTS", "bobot": 30, "nilai": None},
+            {"nama": "UAS", "bobot": 35, "nilai": None},
+        ],
+    }
+
+
+def _nilai_akhir_berubah(nama: str, sks: float, data: dict) -> bool:
+    if data.get("id") is None:
+        return bool(str(nama or "").strip()) and float(sks or 0) > 0
+    return (str(nama or "").strip() != data.get("nama_mk", "")
+            or float(sks or 0) != float(data.get("sks") or 0))
+
+
+def _simpan_nilai_akhir_aktif(nama: str, sks: float, komponen: list[dict]) -> None:
+    aktif_id = st.session_state.get("na_id_aktif")
+    if aktif_id is not None:
+        db.perbarui_nilai_akhir_mk(aktif_id, nama_mk=nama, sks=sks,
+                                   komponen=komponen)
+    else:
+        baru = db.tambah_nilai_akhir_mk(nama, sks, komponen)
+        st.session_state["na_id_aktif"] = baru
+    bersihkan_cache()
 
 
 def _komponen_dari_df(df: pd.DataFrame) -> list[dict]:
@@ -1004,10 +1196,92 @@ def hal_pengaturan() -> None:
                 f"Min {huruf}", min_value=0, max_value=100,
                 value=int(ambang[huruf]), step=1, key=f"ambang_{huruf}")
 
-    if st.button("💾 Simpan pengaturan", type="primary"):
-        db.simpan_pengaturan(skala, ambang)
+    st.subheader("Pembulatan angka")
+    pembulatan = st.selectbox(
+        "Jumlah desimal pembulatan", [0, 1, 2],
+        index=[0, 1, 2].index(int(pengaturan.get("pembulatan", 2) or 2)),
+        key="pengaturan_pembulatan",
+        help="Dipakai pada laporan (Excel/PDF).")
+
+    if st.button("💾 Simpan pengaturan", type="primary", key="simpan_pengaturan"):
+        db.simpan_pengaturan(skala, ambang, desimal=pembulatan)
         bersihkan_cache()
         flash("sukses", "Pengaturan berhasil disimpan.")
+        st.rerun()
+
+    # ---------------- Aturan akademik ----------------
+    st.divider()
+    st.subheader("Aturan akademik")
+    st.caption("Batas beban SKS dan ambang syarat kelulusan yang dipakai di "
+               "IP Semester, Saran, Target, dan Syarat Lulus UMS.")
+    batas = db.ambil_batas_beban()
+    aturan = db.ambil_syarat_lulus()
+    with st.form("form_aturan_akademik"):
+        a1, a2 = st.columns(2)
+        batas_maks_in = a1.number_input(
+            "Batas SKS maksimum per semester", min_value=1.0, max_value=40.0,
+            value=float(batas["batas_maks"]), step=1.0, key="at_maks")
+        batas_normal_in = a2.number_input(
+            "Batas SKS normal per semester", min_value=1.0, max_value=40.0,
+            value=float(batas["batas_normal"]), step=1.0, key="at_normal")
+        b1, b2, b3 = st.columns(3)
+        sks_target_in = b1.number_input(
+            "Target SKS lulus", min_value=100.0, max_value=200.0,
+            value=float(aturan.get("sks_lulus_target") or 144),
+            step=1.0, key="at_sks_target")
+        ipk_min_in = b2.number_input(
+            "IPK minimum kelulusan", min_value=0.0, max_value=4.0,
+            value=float(aturan.get("ipk_lulus_min") or 2.0),
+            step=0.05, format="%.2f", key="at_ipk_min")
+        batas_d_in = b3.number_input(
+            "Batas total SKS nilai D", min_value=0.0, max_value=100.0,
+            value=float(aturan.get("batas_sks_d") or 14),
+            step=1.0, key="at_batas_d")
+        c1, c2, c3 = st.columns(3)
+        similarity_in = c1.number_input(
+            "Batas similarity tugas akhir (%)", min_value=1.0, max_value=100.0,
+            value=float(aturan.get("similarity_maks") or 25),
+            step=1.0, key="at_similarity")
+        cumlaude_ipk_in = c2.number_input(
+            "IPK minimum Cumlaude", min_value=0.0, max_value=4.0,
+            value=float(aturan.get("cumlaude_ipk_min") or 3.51),
+            step=0.01, format="%.2f", key="at_cum_ipk")
+        cum_sem_in = c3.number_input(
+            "Maksimal semester Cumlaude", min_value=1, max_value=14,
+            value=int(aturan.get("cumlaude_semester_maks") or 8),
+            step=1, key="at_cum_sem")
+        d1, d2 = st.columns(2)
+        skor_bahasa_in = d1.number_input(
+            "Skor minimum bahasa Inggris", min_value=0.0, max_value=1000.0,
+            value=float(aturan.get("skor_bahasa_min") or 500),
+            step=10.0, key="at_bahasa")
+        skpi_in = d2.number_input(
+            "Poin minimal SKPI", min_value=0.0, max_value=1000.0,
+            value=float(aturan.get("skpi_poin_min") or 100),
+            step=10.0, key="at_skpi")
+        simpan_aturan = st.form_submit_button("💾 Simpan aturan akademik",
+                                              type="primary")
+    if simpan_aturan:
+        db.simpan_batas_beban(batas_maks_in, batas_normal_in)
+        db.simpan_syarat_lulus({
+            "sks_lulus_target": sks_target_in,
+            "ipk_lulus_min": ipk_min_in,
+            "batas_sks_d": batas_d_in,
+            "similarity_maks": similarity_in,
+            "cumlaude_ipk_min": cumlaude_ipk_in,
+            "cumlaude_semester_maks": int(cum_sem_in),
+            "skor_bahasa_min": skor_bahasa_in,
+            "skpi_poin_min": skpi_poin_in,
+        })
+        bersihkan_cache()
+        flash("sukses", "Aturan akademik berhasil disimpan.")
+        st.rerun()
+
+    if st.button("↩️ Kembalikan skala & ambang ke bawaan", key="reset_pengaturan"):
+        db.simpan_pengaturan(dict(calc.SKALA_DEFAULT), dict(calc.AMBANG_DEFAULT),
+                             desimal=2)
+        bersihkan_cache()
+        flash("sukses", "Skala & ambang dikembalikan ke bawaan.")
         st.rerun()
 
     st.divider()
@@ -1129,6 +1403,42 @@ def hal_data() -> None:
         )
     with st.expander("Lihat isi data saya"):
         _tampilkan_isi_data()
+
+    st.divider()
+    st.subheader("Cadangkan & pulihkan")
+    st.warning(
+        "Penyimpanan di Streamlit Cloud bersifat sementara — data dapat "
+        "kembali kosong setiap layanan di-reboot/redeploy. Simpan file "
+        "cadangan setiap selesai mengisi nilai agar tidak hilang.")
+    if st.button("📦 Siapkan cadangan", key="siapkan_cadangan"):
+        st.session_state["_cadangan_isi"] = json.dumps(
+            db.ambil_cadangan(), ensure_ascii=False, indent=2)
+    if st.session_state.get("_cadangan_isi"):
+        st.download_button(
+            "⬇️ Unduh file cadangan (.mygpa)",
+            data=st.session_state["_cadangan_isi"].encode("utf-8"),
+            file_name=f"cadangan_mygpa_{(st.session_state.get('auth_pengguna') or {}).get('id', 'data')}.mygpa",
+            mime="text/plain",
+        )
+    with st.expander("♻️ Pulihkan dari file cadangan"):
+        teks_cadangan = st.text_area(
+            "Tempel isi file cadangan di sini",
+            key="teks_cadangan", height=120,
+            placeholder="Buka file .mygpa dengan Notepad, salin isinya, lalu "
+                        "tempel di sini.")
+        if st.button("♻️ Pulihkan data", key="pulihkan_cadangan"):
+            if not teks_cadangan.strip():
+                st.warning("Tempel isi cadangan dulu.")
+            else:
+                try:
+                    data = json.loads(teks_cadangan)
+                    db.impor_semua_data(data)
+                except Exception as e:
+                    st.error(f"Cadangan tidak valid: {e}")
+                else:
+                    bersihkan_cache()
+                    st.success("Data berhasil dipulihkan dari cadangan.")
+                    st.rerun()
 
     st.divider()
     st.subheader("Kosongkan data")
@@ -1294,7 +1604,15 @@ def hal_dashboard() -> None:
             st.caption(m["pesan_ip"])
 
     if ringkas:
-        return  # Mode Ringkas: hanya metrik utama.
+        teks_ringkas = calc.buat_ringkasan_teks(
+            profil, data_semester, pengaturan["skala"], setelan["target_sks"])
+        st.download_button(
+            "⬇️ Unduh ringkasan (teks)",
+            data=teks_ringkas.encode("utf-8"),
+            file_name="ringkasan_studi.txt",
+            mime="text/plain",
+        )
+        return  # Mode Ringkas: hanya metrik utama (unduhan tetap tersedia).
 
     # ------------------------------------------------------------------
     # 3) Catatan Otomatis
@@ -1387,6 +1705,504 @@ def hal_dashboard() -> None:
 
 
 # ===========================================================================
+# HALAMAN: KONTRAK BELAJAR (fitur unik)
+# ===========================================================================
+def hal_kontrak_belajar() -> None:
+    st.title("🤝 Kontrak Belajar")
+    st.caption("Kesepakatan studi bersama dosen wali: pilih mata kuliah dan "
+               "target huruf, lalu minta dosen wali menyetujuinya lewat Meja "
+               "Perwalian. Kemajuan dihitung dari nilai aktual.")
+    skala = db.ambil_pengaturan()["skala"]
+    data_semester = db.ambil_semua_data()
+    if not data_semester:
+        st.info("Belum ada data semester. Isi nilai dulu di menu IP Semester.")
+        return
+    daftar_mk = []
+    for sm in data_semester:
+        for mk in sm.get("mk", []):
+            nama = mk.get("nama") or ""
+            if nama:
+                daftar_mk.append({"nama": nama, "semester": sm.get("nama", "-"),
+                                  "nilai": mk.get("nilai") or "-"})
+    if not daftar_mk:
+        st.info("Belum ada mata kuliah. Tambahkan di menu IP Semester.")
+        return
+    opsi_pilihan = calc.huruf_terurut(skala)[::-1]
+    df_kontrak = pd.DataFrame([
+        {"Mata kuliah": m["nama"], "Semester": m["semester"],
+         "Nilai sekarang": m["nilai"],
+         "Target huruf": "A" if m["nilai"] == "-" else m["nilai"]}
+        for m in daftar_mk]
+    )
+    df_edit = st.data_editor(
+        df_kontrak, hide_index=True, width="stretch", key="kontrak_editor",
+        column_config={
+            "Target huruf": st.column_config.SelectboxColumn(
+                "Target huruf", options=opsi_pilihan),
+        },
+        disabled=["Mata kuliah", "Semester", "Nilai sekarang"],
+    )
+    if st.button("💾 Simpan kontrak sebagai rencana", key="kontrak_simpan"):
+        rencana = [{"nama": r["Mata kuliah"], "sks": 3,
+                    "target_nilai": r["Target huruf"]}
+                   for r in df_edit.to_dict("records")]
+        db.ganti_rencana(rencana)
+        flash("sukses", "Kontrak belajar tersimpan sebagai rencana studi.")
+        st.rerun()
+
+    # hitung kemajuan
+    tercapai = 0
+    sudah_dinilai = 0
+    for r in df_edit.to_dict("records"):
+        if r["Nilai sekarang"] != "-":
+            sudah_dinilai += 1
+            if calc.bobot_dari(r["Nilai sekarang"], skala) >= calc.bobot_dari(r["Target huruf"], skala):
+                tercapai += 1
+    c1, c2, c3 = st.columns(3)
+    c1.metric("MK dalam kontrak", len(df_edit))
+    c2.metric("Sudah dinilai", sudah_dinilai)
+    c3.metric("Target tercapai", tercapai)
+    st.caption("Status persetujuan dosen wali terlihat di menu Meja Perwalian "
+               "setelah kamu menekan “Kirim ke dosen wali” di Skenario "
+               "Semester Depan.")
+
+    if st.button("📨 Kirim ke dosen wali (dari Skenario)", key="kontrak_ke_skenario"):
+        st.switch_page(HALAMAN["📊 Skenario Semester Depan"])
+
+
+# ===========================================================================
+# HALAMAN: RENCANA STUDI (RENCANA SEMESTER DEPAN)
+# ===========================================================================
+def hal_rencana_studi() -> None:
+    st.title("🗓️ Rencana Studi")
+    st.caption("Susun rencana mata kuliah semester depan: SKS, target nilai, "
+               "status beban, dan proyeksi IPK. Rencana ini yang dikirim ke "
+               "dosen wali lewat Skenario Semester Depan.")
+
+    pengaturan = db.ambil_pengaturan()
+    skala = pengaturan["skala"]
+    batas = db.ambil_batas_beban()
+    semester_data = db.ambil_semua_data()
+    rencana_tersimpan = db.ambil_rencana()
+    opsi_pilihan = opsi_nilai(skala)
+
+    def _ke_tabel(rows):
+        hasil = []
+        for r in rows:
+            hasil.append({
+                "Mata kuliah": r.get("nama_mk") or r.get("nama") or "",
+                "SKS": int(r.get("sks") or 0),
+                "Target nilai": r.get("target_nilai") or r.get("nilai") or "-",
+            })
+        return pd.DataFrame(hasil, columns=["Mata kuliah", "SKS", "Target nilai"])
+
+    awal_df = _ke_tabel(rencana_tersimpan)
+    if awal_df.empty:
+        awal_df = pd.DataFrame([
+            {"Mata kuliah": "", "SKS": 3, "Target nilai": "-"} for _ in range(3)
+        ])
+
+    df_edit = st.data_editor(
+        awal_df, num_rows="dynamic", hide_index=True, width="stretch",
+        key="rencana_editor",
+        column_config={
+            "Mata kuliah": st.column_config.TextColumn("Mata kuliah"),
+            "SKS": st.column_config.NumberColumn("SKS", min_value=0,
+                                                 max_value=12, step=1),
+            "Target nilai": st.column_config.SelectboxColumn(
+                "Target nilai", options=opsi_pilihan),
+        },
+    )
+
+    daftar_baru = []
+    for _, r in df_edit.fillna("").iterrows():
+        nama = str(r.get("Mata kuliah") or "").strip()
+        try:
+            sks = int(float(r.get("SKS") or 0))
+        except (TypeError, ValueError):
+            sks = 0
+        target = str(r.get("Target nilai") or "-").strip().upper()
+        if not nama and sks == 0:
+            continue
+        daftar_baru.append({"nama": nama, "sks": sks, "target_nilai": target})
+
+    c1, c2 = st.columns([1, 1])
+    if c1.button("💾 Simpan rencana studi", type="primary", key="rencana_simpan"):
+        db.ganti_rencana([{"nama": d["nama"], "sks": d["sks"],
+                           "target_nilai": d["target_nilai"]}
+                          for d in daftar_baru if d["nama"]])
+        bersihkan_cache()
+        flash("sukses", "Rencana studi tersimpan.")
+        st.rerun()
+    if c2.button("🧹 Kosongkan rencana", key="rencana_kosong"):
+        db.kosongkan_rencana()
+        bersihkan_cache()
+        flash("sukses", "Rencana studi dikosongkan.")
+        st.rerun()
+
+    total_sks = sum(d["sks"] for d in daftar_baru if d["nama"])
+    status = calc.status_beban_sks(total_sks, batas["batas_maks"],
+                                   batas["batas_normal"])
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Total SKS rencana", f"{total_sks:g}")
+    k2.metric("Status beban", status["status"])
+    k3.metric("Target IP rata-rata", calc.format_angka(
+        sum(d["sks"] * (calc.bobot_dari(d["target_nilai"], skala) or 0)
+            for d in daftar_baru if d["nama"]) / total_sks if total_sks else None))
+
+    if status["status"] == "Melebihi batas":
+        st.warning(f"Total {total_sks:g} SKS melebihi batas maksimum "
+                   f"{batas['batas_maks']:g} SKS.")
+    elif status["status"] == "Di atas normal":
+        st.info(f"Total {total_sks:g} SKS di atas batas normal "
+                f"({batas['batas_normal']:g}) — masih di bawah batas maksimum.")
+
+    hasil = calc.hitung_whatif([{"Nama mata kuliah": d["nama"], "SKS": d["sks"],
+                                 "Nilai awal": "-", "Nilai simulasi": d["target_nilai"]}
+                                for d in daftar_baru if d["nama"]], skala)
+    st.subheader("Proyeksi IP Semester Depan")
+    st.metric("Perkiraan IP semester depan", calc.format_angka(hasil["ip_simulasi"]))
+
+    # Proyeksi IPK multisemester
+    proyeksi = calc.tabel_proyeksi_ipk(
+        semester_data,
+        [{"label": "Semester depan", "sks": total_sks,
+          "ip": hasil["ip_simulasi"] or 0.0}] if total_sks else [],
+        skala)
+    st.subheader("Proyeksi IPK")
+    if proyeksi:
+        st.dataframe(pd.DataFrame(proyeksi), hide_index=True, width="stretch")
+    st.caption("Rencana disimpan di SQLite (tabel rencana_semester) dan "
+               "digunakan saat mengirim rencana ke dosen wali.")
+    if st.button("📨 Ke Skenario Semester Depan (kirim ke dosen wali)",
+                 key="rencana_ke_skenario"):
+        st.switch_page(HALAMAN["📊 Skenario Semester Depan"])
+
+
+# ===========================================================================
+# HALAMAN: KEAMANAN AKUN (GANTI SANDI, NAMA, SESI, HAPUS AKUN)
+# ===========================================================================
+def hal_keamanan_akun() -> None:
+    st.title("🔐 Keamanan Akun")
+    st.caption("Ganti password, ubah nama tampilan, kelola sesi, atau hapus "
+               "akun. Mode tamu tidak memiliki akun untuk dikelola.")
+
+    if _peran_aktif == auth.PERAN_TAMU:
+        ui_komponen.kartu_kosong(
+            "Mode tamu tidak punya akun",
+            "Kamu sedang memakai MyGPA tanpa akun. Daftar akun gratis untuk "
+            "menyimpan data atas namamu, mengelola sesi, dan mengganti sandi.",
+            langkah=["Keluar dari mode tamu.", "Buat akun Mahasiswa/Dosen.",
+                     "Login dengan NIM/username dan sandi baru."],
+            contoh="Formulir ganti password & daftar perangkat aktif.",
+            tombol=[("🚪 Keluar ke halaman login", "akun_keluar_tamu",
+                     lambda: st.session_state.update({"auth_mode": "masuk"}))],
+        )
+        if st.button("🚪 Keluar", key="akun_keluar"):
+            st.session_state.pop("auth_pengguna", None)
+            st.rerun()
+        return
+
+    pengguna = st.session_state.get("auth_pengguna") or {}
+    st.markdown(f"**Akun:** {pengguna.get('nama') or '-'} · "
+                f"{auth.label_peran(pengguna.get('peran', ''))} · "
+                f"`{pengguna.get('id', '-')}`")
+
+    tab_ganti, tab_nama, tab_sesi, tab_hapus = st.tabs(
+        ["🔑 Ganti Password", "🪪 Nama", "🖥️ Sesi", "🗑️ Hapus Akun"])
+
+    with tab_ganti:
+        st.subheader("Ganti password")
+        with st.form("form_ganti_sandi"):
+            lama = st.text_input("Password lama", type="password",
+                                 key="akun_sandi_lama")
+            baru = st.text_input("Password baru", type="password",
+                                 key="akun_sandi_baru")
+            ulang = st.text_input("Ulangi password baru", type="password",
+                                  key="akun_sandi_ulang")
+            kirim = st.form_submit_button("Simpan password baru",
+                                          type="primary")
+        if kirim:
+            if not lama or not baru or not ulang:
+                st.warning("Isi semua kolom dulu.")
+            elif baru != ulang:
+                st.error("Password baru dan ulangi tidak sama.")
+            else:
+                hasil = auth.ubah_password(pengguna.get("peran"),
+                                           pengguna.get("id"), lama, baru)
+                if hasil.get("ok"):
+                    st.session_state["akun_pesan"] = hasil.get("pesan")
+                    st.session_state["akun_kode_baru"] = hasil.get("kode_pemulihan")
+                    st.rerun()
+                else:
+                    st.error(hasil.get("pesan", "Gagal mengganti password."))
+        if st.session_state.get("akun_pesan"):
+            st.success(st.session_state.pop("akun_pesan"))
+        if st.session_state.get("akun_kode_baru"):
+            st.warning("Simpan kode pemulihan baru ini (hanya tampil sekali):")
+            st.code(st.session_state.pop("akun_kode_baru"))
+            st.caption("Kode pemulihan baru menggantikan kode lama yang kamu "
+                       "simpan sebelumnya.")
+
+    with tab_nama:
+        st.subheader("Nama tampilan")
+        st.caption("Nama ini tampil di sidebar dan Beranda. NIM/username "
+                   "tidak bisa diubah.")
+        with st.form("form_ubah_nama"):
+            nama_baru = st.text_input(
+                "Nama", value=pengguna.get("nama", ""), key="akun_nama_baru")
+            simpan_nama = st.form_submit_button("Simpan nama", type="primary")
+        if simpan_nama:
+            hasil = auth.ubah_nama_akun(pengguna.get("peran"),
+                                        pengguna.get("id"), nama_baru)
+            if hasil.get("ok"):
+                pengguna["nama"] = hasil["akun"]["nama"]
+                st.session_state["auth_pengguna"] = pengguna
+                st.success("Nama berhasil diubah.")
+                st.rerun()
+            else:
+                st.error(hasil.get("pesan", "Gagal mengubah nama."))
+
+    with tab_sesi:
+        st.subheader("Sesi aktif")
+        st.caption("Sesi ini tersimpan 7 hari di cookie perangkat.")
+        daftar_sesi = auth.daftar_sesi_akun(pengguna.get("peran"),
+                                             pengguna.get("id"))
+        if daftar_sesi:
+            st.dataframe(pd.DataFrame(daftar_sesi), hide_index=True,
+                         width="stretch")
+        else:
+            st.info("Tidak ada sesi aktif lain.")
+        if st.button("🚪 Keluar semua perangkat", key="akun_keluar_semua"):
+            auth.hapus_semua_sesi(pengguna.get("peran"), pengguna.get("id"))
+            st.success("Semua sesi dihapus. Silakan login ulang.")
+            st.session_state.pop("auth_pengguna", None)
+            st.rerun()
+        st.caption("Menghapus sesi akan mengeluarkanmu dari semua perangkat "
+                   "yang masih login.")
+
+    with tab_hapus:
+        st.subheader("Hapus akun")
+        st.warning("Akun yang dihapus tidak dapat dikembalikan. Data nilai "
+                   "milikmu di database terpisah juga tetap tersimpan sampai "
+                   "dibersihkan lewat halaman Data.")
+        konfirm = st.text_input(
+            'Ketik "HAPUS" untuk konfirmasi', key="akun_konfirm_hapus")
+        if st.button("🗑️ Hapus akun saya", key="akun_hapus_btn",
+                     disabled=konfirm.strip().upper() != "HAPUS"):
+            hasil = auth.hapus_akun_sendiri(pengguna.get("peran"),
+                                            pengguna.get("id"))
+            if hasil.get("ok"):
+                st.session_state.pop("auth_pengguna", None)
+                st.success(hasil.get("pesan", "Akun dihapus."))
+                st.rerun()
+            else:
+                st.error(hasil.get("pesan", "Gagal menghapus akun."))
+
+
+# ===========================================================================
+# HALAMAN: KHS & TRANSKRIP
+# ===========================================================================
+def hal_khs_transkrip() -> None:
+    st.title("📜 KHS & Transkrip")
+    st.caption("Kartu Hasil Studi per semester dan transkrip seluruh mata "
+               "kuliah. Unduh sebagai CSV untuk dicetak atau dilampirkan.")
+    skala = db.ambil_pengaturan()["skala"]
+    data_semester = db.ambil_semua_data()
+    profil = db.ambil_profil()
+    if not data_semester or not any(s.get("mk") for s in data_semester):
+        st.info("Belum ada data nilai. Isi dulu di menu IP Semester.")
+        return
+    cum = calc.ipk_kumulatif(data_semester, skala)
+    st.write(f"**{profil.get('nama') or '-'}** · "
+             f"{profil.get('prodi') or '-'} · IPK {calc.format_angka(cum['ipk'])}"
+             f" · {cum['total_sks']:g} SKS")
+
+    tab1, tab2 = st.tabs(["KHS per semester", "Transkrip lengkap"])
+    rekap = {r["nama"]: r for r in calc.rekap_semester(data_semester, skala)}
+    with tab1:
+        pilihan_nama = [s["nama"] for s in data_semester]
+        sem_pilih = st.selectbox("Pilih semester", pilihan_nama, key="khs_pilih")
+        sem = next(s for s in data_semester if s["nama"] == sem_pilih)
+        r = rekap.get(sem_pilih, {})
+        c1, c2, c3 = st.columns(3)
+        c1.metric("IP Semester", calc.format_angka(r.get("ip")))
+        c2.metric("SKS", f"{r.get('sks', 0):g}")
+        c3.metric("Jenis", "Antara" if sem.get("jenis") == "antara" else "Reguler")
+        df_khs = pd.DataFrame([{
+            "Semester": sem_pilih,
+            "Mata Kuliah": mk.get("nama") or "-",
+            "SKS": mk.get("sks", 0),
+            "Nilai": mk.get("nilai") or "-",
+        } for mk in sem.get("mk", [])])
+        st.dataframe(df_khs, hide_index=True, width="stretch")
+        st.download_button("⬇️ Unduh KHS semester ini (CSV)",
+                           data=df_khs.to_csv(index=False).encode("utf-8"),
+                           file_name=f"khs_{sem_pilih.replace(' ', '_')}.csv",
+                           mime="text/csv", key="khs_unduh_csv")
+
+    with tab2:
+        baris = []
+        for sem in data_semester:
+            for mk in sem.get("mk", []):
+                bobot = calc.bobot_dari(mk.get("nilai"), skala)
+                baris.append({
+                    "Semester": sem.get("nama", "-"),
+                    "Mata Kuliah": mk.get("nama", "") or "-",
+                    "SKS": mk.get("sks", 0),
+                    "Nilai": mk.get("nilai") or "-",
+                    "Bobot": bobot if bobot is not None else "-",
+                    "Mutu": (float(mk.get("sks", 0)) * bobot
+                             if bobot is not None else "-"),
+                })
+        df_trans = pd.DataFrame(baris)
+        st.dataframe(df_trans, hide_index=True, width="stretch")
+        st.download_button("⬇️ Unduh transkrip lengkap (CSV)",
+                           data=df_trans.to_csv(index=False).encode("utf-8"),
+                           file_name="transkrip_mygpa.csv", mime="text/csv",
+                           key="transkrip_unduh_csv")
+        st.caption("Nilai '-' belum dinilai. Mutu = bobot × SKS.")
+
+
+# ===========================================================================
+# HALAMAN: KESIAPAN BEASISWA
+# ===========================================================================
+BEASISWA_CONTOH = [
+    {"nama": "KIP-Kuliah", "ipk_min": 3.00, "sks_min": 0, "semester_maks": 0,
+     "catatan": "Syarat umum: aktif, IPK dan SKS minimum dapat berubah tiap tahun."},
+    {"nama": "Beasiswa Prestasi Akademik", "ipk_min": 3.50, "sks_min": 12,
+     "semester_maks": 8, "catatan": "Contoh skema; sesuaikan dengan aturan kampus."},
+    {"nama": "Beasiswa Bank Indonesia", "ipk_min": 3.00, "sks_min": 0,
+     "semester_maks": 6, "catatan": "Contoh skema."},
+]
+
+
+def hal_kesiapan_beasiswa() -> None:
+    st.title("💰 Kesiapan Beasiswa")
+    st.caption("Cek apakah kamu memenuhi syarat minimum beberapa skema "
+               "beasiswa berdasarkan data nilai tersimpan. Skema ini contoh "
+               "— sesuaikan dengan aturan kampus.")
+    skala = db.ambil_pengaturan()["skala"]
+    data_semester = db.ambil_semua_data()
+    cum = calc.ipk_kumulatif(data_semester, skala)
+    ipk = cum["ipk"]
+    sks_lulus = calc.total_sks_lulus(data_semester, skala)
+    semester_ditempuh = calc.jumlah_semester_ditempuh(data_semester)
+    if ipk is None:
+        st.info("Belum ada data nilai. Isi dulu di menu IP Semester.")
+        return
+
+    st.markdown(f"**IPK sekarang:** {calc.format_angka(ipk)} · "
+                f"**SKS lulus:** {sks_lulus:g} · "
+                f"**Semester ditempuh:** {semester_ditempuh}")
+    baris = []
+    for skema in BEASISWA_CONTOH:
+        kurang = []
+        if ipk < skema["ipk_min"]:
+            kurang.append(f"IPK kurang {skema['ipk_min'] - ipk:.2f}")
+        if sks_lulus < skema["sks_min"]:
+            kurang.append(f"SKS kurang {skema['sks_min'] - sks_lulus}")
+        if skema["semester_maks"] and semester_ditempuh > skema["semester_maks"]:
+            kurang.append(f"semester sudah {semester_ditempuh} "
+                          f"(maks {skema['semester_maks']})")
+        baris.append({
+            "Beasiswa": skema["nama"],
+            "IPK min": skema["ipk_min"],
+            "SKS min": skema["sks_min"],
+            "Status": "Memenuhi" if not kurang else "Belum",
+            "Kekurangan": "; ".join(kurang) if kurang else "-",
+            "Catatan": skema["catatan"],
+        })
+    st.dataframe(pd.DataFrame(baris), hide_index=True, width="stretch")
+    st.caption("Kepercayaan: aplikasi hanya membaca data milikmu; tidak "
+               "mengirim data ke pihak luar.")
+
+
+# ===========================================================================
+# HALAMAN: KARTU TERBANG & PETA PANAS PRIBADI
+# ===========================================================================
+def hal_kartu_terbang() -> None:
+    st.title("🎫 Kartu Terbang (Boarding Pass)")
+    st.caption("Ringkasan studi bergaya boarding pass yang bisa diunduh "
+               "sebagai HTML lalu dicetak/dibagikan tanpa memuat NIM lengkap.")
+    skala = db.ambil_pengaturan()["skala"]
+    data_semester = db.ambil_semua_data()
+    profil = db.ambil_profil()
+    cum = calc.ipk_kumulatif(data_semester, skala)
+    if cum["ipk"] is None:
+        st.info("Belum ada data nilai untuk membuat kartu.")
+        return
+    ipk = cum["ipk"]
+    predikat = calc.predikat_dari_ipk(ipk)
+    target = float(profil.get("target_ipk") or 0)
+    nama = profil.get("nama") or "Mahasiswa"
+    prodi = profil.get("prodi") or "-"
+    html = f"""<!doctype html><html lang="id"><head><meta charset="utf-8">
+<title>Kartu Terbang MyGPA</title>
+<style>
+body{{font-family:Segoe UI,Arial,sans-serif;background:#eef6ff;padding:24px}}
+.card{{max-width:760px;margin:auto;background:linear-gradient(135deg,#0b4f8a,#1f7ae0);
+border-radius:18px;color:white;padding:26px;box-shadow:0 16px 32px rgba(0,0,0,.15)}}
+.row{{display:flex;justify-content:space-between;margin-top:14px}}
+.big{{font-size:42px;font-weight:800;margin:0}} .label{{font-size:12px;opacity:.8}}
+.code{{font-family:monospace;background:rgba(255,255,255,.15);padding:8px 14px;border-radius:8px}}
+</style></head><body>
+<div class="card">
+ <div style="display:flex;justify-content:space-between;align-items:center">
+  <h2 style="margin:0">MyGPA · Boarding Pass Akademik</h2>
+  <span class="code">GATE {predikat}</span>
+ </div>
+ <div class="row"><div><div class="label">NAMA</div><div>{nama}</div></div>
+ <div><div class="label">PRODI</div><div>{prodi}</div></div>
+ <div><div class="label">TUJUAN</div><div>LULUS</div></div></div>
+ <div class="row">
+  <div><div class="label">IPK</div><div class="big">{calc.format_angka(ipk)}</div></div>
+  <div><div class="label">TARGET IPK</div><div class="big">{calc.format_angka(target)}</div></div>
+  <div><div class="label">SKS</div><div class="big">{cum['total_sks']:g}</div></div>
+ </div>
+ <div class="row"><div><div class="label">PREDIKAT</div><div>{predikat}</div></div>
+ <div><div class="label">DIBUAT</div><div>{__import__('datetime').datetime.now().strftime('%d %b %Y')}</div></div></div>
+</div></body></html>"""
+    st.download_button("⬇️ Unduh Kartu Terbang (HTML)", data=html.encode("utf-8"),
+                       file_name="kartu_terbang_mygpa.html", mime="text/html",
+                       key="kartu_unduh")
+    st.caption("Buka file HTML di browser lalu tekan Ctrl+P untuk mencetak.")
+
+
+def hal_peta_panas_pribadi() -> None:
+    st.title("🌡️ Peta Panas Pribadi")
+    st.caption("Suhu belajarmu: kisi mata kuliah × semester dengan warna "
+               "nilai. Klik legenda untuk melihat rentang nilainya.")
+    skala = db.ambil_pengaturan()["skala"]
+    data_semester = db.ambil_semua_data()
+    baris = []
+    for sm in data_semester:
+        for mk in sm.get("mk", []):
+            nilai = str(mk.get("nilai") or "-")
+            bobot = calc.bobot_dari(nilai, skala)
+            if bobot is None:
+                continue
+            baris.append({"Mata Kuliah": mk.get("nama") or "-",
+                          "Semester": sm.get("nama", "-"),
+                          "Nilai": nilai, "Bobot": bobot})
+    if not baris:
+        st.info("Belum ada nilai untuk peta panas.")
+        return
+    df = pd.DataFrame(baris)
+    peta = (alt.Chart(df).mark_rect().encode(
+        x=alt.X("Semester:N", title="Semester"),
+        y=alt.Y("Mata Kuliah:N", title="Mata kuliah"),
+        color=alt.Color("Bobot:Q", scale=alt.Scale(domain=[0, 4],
+                                                    range=["#fee2e2", "#fef9c3", "#bbf7d0", "#2563eb"]),
+                        legend=alt.Legend(title="Bobot nilai (0–4)")),
+        tooltip=["Mata Kuliah", "Semester", "Nilai", "Bobot"],
+    ).properties(height=max(260, 26 * len(df["Mata Kuliah"].unique()))))
+    st.altair_chart(peta, use_container_width=True)
+    st.caption("Warna biru = nilai tinggi; merah = nilai rendah. Geser kursor "
+               "untuk melihat detail tiap kotak.")
+
+
+# ===========================================================================
 # NAVIGASI UTAMA
 # ===========================================================================
 # Halaman "segera hadir" untuk menu yang belum dibuat.
@@ -1445,11 +2261,31 @@ def hal_simulasi() -> None:
     if isinstance(df_edit, pd.DataFrame):
         st.session_state[kunci_tabel] = df_edit.copy()
 
-    # Tombol kembalikan tabel ke kondisi awal.
-    if st.button("🧹 Kosongkan tabel"):
+    # Tombol kembalikan tabel ke kondisi awal dan muat dari semester aktif.
+    kol_whatif = st.columns(2)
+    if kol_whatif[0].button("🧹 Kosongkan tabel", key="whatif_kosong"):
         st.session_state[kunci_tabel] = _tabel_whatif_awal()
         st.session_state[kunci_editor] += 1
         st.rerun()
+    if kol_whatif[1].button("📥 Muat dari semester aktif",
+                            key="whatif_muat_semester"):
+        data_semua = db.ambil_semua_data()
+        if data_semua:
+            aktif_mk = (data_semua[-1].get("mk") or [])
+            if aktif_mk:
+                st.session_state[kunci_tabel] = pd.DataFrame([
+                    {calc.KOLOM_WHATIF_NAMA: m.get("nama", ""),
+                     calc.KOLOM_WHATIF_SKS: m.get("sks", 0),
+                     calc.KOLOM_WHATIF_AWAL: m.get("nilai", "-") or "-",
+                     calc.KOLOM_WHATIF_SIMULASI: m.get("nilai", "-") or "-"}
+                    for m in aktif_mk
+                ])
+                st.session_state[kunci_editor] += 1
+                st.rerun()
+            else:
+                st.info("Semester aktif belum punya mata kuliah.")
+        else:
+            st.info("Belum ada semester.")
 
     # Hasil simulasi (semua perhitungan lewat calc.py).
     baris = st.session_state[kunci_tabel].to_dict("records")
@@ -1503,6 +2339,7 @@ def _panel_kirim_rencana_ke_dosen(dosen_page_mod, calc_mod, db_mod,
             cum["ipk"], cum["total_sks"], sks_depan, ip_skenario)
     ipk_terpakai = (ip_skenario if ip_skenario is not None
                     else (3.50 if cum["ipk"] is not None else None))
+    # pratinjau daftar MK yang akan dilihat dosen
 
     # Rencana mata kuliah semester depan diambil dari menu Target Saya
     # (tabel rencana_semester) bila sudah diisi; kalau kosong, pakai baris
@@ -1531,6 +2368,15 @@ def _panel_kirim_rencana_ke_dosen(dosen_page_mod, calc_mod, db_mod,
         "Catatan untuk dosen wali (opsional)", key="skn_catatan_dosen",
         placeholder="Contoh: saya berencana mengambil 20 SKS dan target IP "
                     "3,50 semester depan.")
+    if daftar_mk:
+        st.caption("Mata kuliah dalam rencana yang akan dikirim:")
+        st.dataframe(pd.DataFrame([{
+            "Mata kuliah": m["nama"], "SKS": m["sks"],
+            "Target nilai": m["nilai_target"] or "-"
+        } for m in daftar_mk]), hide_index=True, width="stretch")
+    else:
+        st.caption("Belum ada daftar mata kuliah di Rencana Studi. Isi dulu "
+                   "halaman Rencana Studi agar dosen wali melihat detail.")
     if st.button("📨 Kirim ke dosen wali", key="skn_kirim_rencana",
                  type="primary"):
         kirim = perwalian_mod.kirim_rencana(
@@ -1613,47 +2459,98 @@ def hal_skenario() -> None:
                "memakai IP skenario yang kamu isi. Semua angka 2 desimal. "
                "Data skenario tidak disimpan ke database.")
 
+    # Batas beban SKS & IP minimum agar target tercapai
+    batas = db.ambil_batas_beban()
+    status_beban = calc.status_beban_sks(sks_depan, batas["batas_maks"],
+                                         batas["batas_normal"])
+    if status_beban["status"] == "Melebihi batas":
+        st.warning(f"⚠️ {sks_depan:g} SKS melebihi batas maksimum "
+                   f"{batas['batas_maks']:g} SKS per semester.")
+    target_ipk = float(db.ambil_profil().get("target_ipk") or 0)
+    if target_ipk > 0:
+        ip_min = None
+        for kandidat in [x / 100 for x in range(400, -1, -1)]:
+            if (ipk_set := calc.ipk_setelah_semester_depan(
+                    cum["ipk"], cum["total_sks"], sks_depan, kandidat)) is not None \
+                    and ipk_set >= target_ipk:
+                ip_min = kandidat
+                break
+        if ip_min is None:
+            st.info(f"IPK {target_ipk:.2f} tidak tercapai dengan {sks_depan:g} "
+                    "SKS semester depan.")
+        else:
+            st.metric(f"IP minimum agar IPK ≥ {target_ipk:.2f}",
+                      f"{ip_min:.2f}")
+
     _panel_kirim_rencana_ke_dosen(dosen_page, calc, db, perwalian, skala,
                                   sks_depan, ip_skenario)
 
 
 def hal_ulang_nilai() -> None:
-    """Halaman Simulasi Ulang Nilai (nilai baru menggantikan nilai lama)."""
     st.title("🔁 Simulasi Ulang Nilai")
-    st.caption("Ketik nama mata kuliah yang sudah ada di data, lalu pilih nilai "
+    st.caption("Pilih mata kuliah dari data tersimpan, lalu pilih nilai "
                "barunya. Hasil ini hanya simulasi dan tidak mengubah data.")
-
-    # Data & skala hanya diambil lewat db.py.
     skala = db.ambil_pengaturan()["skala"]
     data_semester = db.ambil_semua_data()
-    opsi = opsi_nilai(skala, dengan_kosong=False)  # A, AB, B, BC, C, D, E
+    opsi = opsi_nilai(skala, dengan_kosong=False)
 
-    c1, c2 = st.columns([2, 1])
-    nama_mk = c1.text_input("Nama mata kuliah",
-                            placeholder="Ketik nama mata kuliah",
-                            key="ulang_nama_mk")
-    nilai_baru = c2.selectbox("Nilai baru", opsi, key="ulang_nilai_baru")
+    # peta MK unik (nama tampil + semester terakhir)
+    mk_map = {}
+    for sm in data_semester:
+        for mk in sm.get("mk", []):
+            nm = calc.normalisasi_nama(mk.get("nama"))
+            if not nm:
+                continue
+            mk_map[nm] = (mk.get("nama"), sm.get("nama", ""), mk.get("nilai"))
+    if not mk_map:
+        st.info("Belum ada mata kuliah di data. Isi nilai dulu di menu "
+                "IP Semester.")
+        return
+    label_map = {f"{v[0]} — {v[1]} (nilai {v[2]})": k
+                 for k, v in sorted(mk_map.items())}
+    pilih = st.selectbox("Mata kuliah", list(label_map.keys()),
+                         key="ulang_pilih_mk")
+    nama_mk = mk_map[label_map[pilih]][0]
+    c1, c2 = st.columns(2)
+    nilai_baru = c1.selectbox("Nilai baru", opsi, key="ulang_nilai_baru")
+    target_ipk = float(db.ambil_profil().get("target_ipk") or 0)
+    st.caption("Simulasi memakai nilai percobaan terakhir; nilai lama tidak "
+               "diubah.")
 
-    # Semua perhitungan lewat calc.py (fungsi murni).
     hasil = calc.ipk_jika_diulang(data_semester, nama_mk, nilai_baru, skala)
-
-    if hasil["pesan"] == "Isi nama mata kuliah":
-        st.info("Isi nama mata kuliah")
-    elif not hasil["ditemukan"]:
+    if not hasil["ditemukan"]:
         st.warning(hasil["pesan"])
         if hasil["ipk_sekarang"] is not None:
             st.metric("IPK sekarang", calc.format_angka(hasil["ipk_sekarang"], 2))
     else:
-        k1, k2 = st.columns(2)
+        k1, k2, k3 = st.columns(3)
         k1.metric("IPK sekarang", calc.format_angka(hasil["ipk_sekarang"], 2))
         k2.metric("IPK jika diulang", calc.format_angka(hasil["ipk_diulang"], 2))
-        st.caption("Nilai baru menggantikan nilai percobaan terakhir mata "
-                   "kuliah ini.")
+        selisih = (hasil["ipk_diulang"] - hasil["ipk_sekarang"]
+                   if hasil["ipk_sekarang"] is not None else None)
+        k3.metric("Perubahan", (f"{selisih:+.2f}" if selisih is not None else "-"))
+        pred_sebelum = calc.predikat_dari_ipk(hasil["ipk_sekarang"])
+        pred_sesudah = calc.predikat_dari_ipk(hasil["ipk_diulang"])
+        st.caption(f"Predikat: {pred_sebelum} → {pred_sesudah}" +
+                   (f" · target IPK {target_ipk:.2f}" if target_ipk else ""))
         if hasil["jumlah_kemunculan"] > 1:
             st.caption(f"Mata kuliah ini muncul {hasil['jumlah_kemunculan']} kali "
                        f"di data; yang dipakai adalah percobaan terakhir "
                        f"({hasil['semester_terakhir']}, nilai lama "
-                       f"{hasil['nilai_lama'] or '-'}). Data tidak diubah.")
+                       f"{hasil.get('nilai_lama') or '-'}). Data tidak diubah.")
+        st.caption("Catatan aturan kampus: aplikasi memakai aturan percobaan "
+                   "terakhir (nilai baru menggantikan nilai lama).")
+
+
+def _simpan_kembali_ke_ip(data_semester: list[dict], nama_mk: str,
+                          nilai_baru: str) -> None:
+    """Mengembalikan daftar (semester_id, mk_id) untuk MK tertentu."""
+    hasil = []
+    for sm in data_semester:
+        for mk in sm.get("mk", []):
+            if calc.normalisasi_nama(mk.get("nama")) == calc.normalisasi_nama(nama_mk):
+                hasil.append((sm.get("id"), mk.get("id")))
+    return hasil
 
 
 def _input_desimal_persen(label: str, nilai_awal, kunci: str):
@@ -1963,6 +2860,7 @@ def hal_syarat_lulus() -> None:
     aturan = db.ambil_syarat_lulus()
     ta = db.ambil_tugas_akhir()
     checklist = {c["kode"]: c for c in db.ambil_checklist()}
+    cek_nilai = db.ambil_checklist_nilai()
 
     tab1, tab2, tab3, tab4 = st.tabs([
         "Ringkasan Akademik", "Syarat Non-Akademik", "Tugas Akhir",
@@ -2015,18 +2913,19 @@ def hal_syarat_lulus() -> None:
         # --- SKPI ---
         with st.expander("SKPI (poin keaktifan)", expanded=True):
             c1, c2 = st.columns(2)
+            poin_skpi_awal = float(cek_nilai.get("skpi_poin", {}).get("poin", 0.0) or 0.0)
             poin_skpi = c1.number_input(
                 "Poin keaktifan tercatat (STAR UMS)", min_value=0.0,
                 max_value=1000.0, step=1.0,
-                value=float(checklist.get("skpi_poin", {}).get("keterangan")
-                            or 0) if False else 0.0,
-                key="sl_skpi_poin")
+                value=poin_skpi_awal, key="sl_skpi_poin")
             ambang_skpi = c2.number_input(
                 "Ambang minimum fakultas (dari Pengaturan)", min_value=0.0,
                 max_value=1000.0, step=1.0,
                 value=float(aturan.get("skpi_poin_min") or 0.0),
                 key="sl_skpi_ambang", disabled=True)
+            validasi_awal = bool(cek_nilai.get("skpi_poin", {}).get("validasi", 0))
             validasi_skpi = st.checkbox("Sudah divalidasi Kaprodi",
+                                        value=validasi_awal,
                                         key="sl_skpi_validasi")
             status_skpi = calc.cek_skpi_kualitatif(poin_skpi, ambang_skpi,
                                                    validasi_skpi)
@@ -2035,8 +2934,10 @@ def hal_syarat_lulus() -> None:
                        f"{'sudah' if validasi_skpi else 'belum'}.")
             st.markdown(f"**Status: {status_skpi['status']}**")
             if st.button("💾 Simpan checklist SKPI", key="btn_simpan_skpi"):
-                db.simpan_checklist("skpi_poin", status_skpi["status"],
-                                    f"poin={poin_skpi:g}; ambang={ambang_skpi:g}")
+                db.simpan_checklist_nilai(
+                    "skpi_poin", status_skpi["status"],
+                    {"poin": float(poin_skpi), "ambang": float(ambang_skpi),
+                     "validasi": 1 if validasi_skpi else 0})
                 bersihkan_cache()
                 flash("sukses", "Checklist SKPI disimpan.")
                 st.rerun()
@@ -2044,22 +2945,28 @@ def hal_syarat_lulus() -> None:
         # --- Sertifikat bahasa Inggris ---
         with st.expander("Sertifikat bahasa Inggris", expanded=True):
             c1, c2 = st.columns(2)
+            skor_bahasa_awal = float(cek_nilai.get("bahasa_skor", {}).get("skor", 0.0) or 0.0)
             skor_bahasa = c1.number_input(
                 "Skor bahasa Inggris", min_value=0.0, max_value=1000.0,
-                step=1.0, value=0.0, key="sl_skor_bahasa")
+                step=1.0, value=skor_bahasa_awal, key="sl_skor_bahasa")
             minimum_bahasa = c2.number_input(
                 "Skor minimum (dari Pengaturan)", min_value=0.0,
                 max_value=1000.0, step=1.0,
                 value=float(aturan.get("skor_bahasa_min") or 0.0),
                 key="sl_min_bahasa", disabled=True)
+            sertif_awal = bool(cek_nilai.get("bahasa_skor", {}).get("sertifikat", 0))
             sertifikat_ada = st.checkbox(
-                "Sertifikat dari LBIPU sudah dimiliki", key="sl_bahasa_ada")
+                "Sertifikat dari LBIPU sudah dimiliki",
+                value=sertif_awal, key="sl_bahasa_ada")
             status_bahasa = calc.cek_bahasa_skor(skor_bahasa, minimum_bahasa,
                                                  sertifikat_ada)
             st.markdown(f"**Status: {status_bahasa['status']}**")
             if st.button("💾 Simpan checklist bahasa", key="btn_simpan_bahasa"):
-                db.simpan_checklist("bahasa_skor", status_bahasa["status"],
-                                    f"skor={skor_bahasa:g}; min={minimum_bahasa:g}")
+                db.simpan_checklist_nilai(
+                    "bahasa_skor", status_bahasa["status"],
+                    {"skor": float(skor_bahasa),
+                     "min": float(minimum_bahasa),
+                     "sertifikat": 1 if sertifikat_ada else 0})
                 bersihkan_cache()
                 flash("sukses", "Checklist bahasa disimpan.")
                 st.rerun()
@@ -2081,22 +2988,27 @@ def hal_syarat_lulus() -> None:
                 st.markdown(f"**Status AIK: {aik['status']}**")
             kegiatan = {}
             k1, k2, k3 = st.columns(3)
-            kegiatan["mentoring"] = k1.checkbox("Mentoring",
-                                                key="sl_keg_mentoring")
-            kegiatan["masta"] = k2.checkbox("Masta", key="sl_keg_masta")
-            kegiatan["baitul_arqom"] = k3.checkbox("Baitul Arqom",
-                                                   key="sl_keg_baitul")
+            keg_awal = cek_nilai.get("aik_dan_kegiatan", {})
+            kegiatan["mentoring"] = k1.checkbox(
+                "Mentoring", value=bool(keg_awal.get("mentoring", 0)),
+                key="sl_keg_mentoring")
+            kegiatan["masta"] = k2.checkbox(
+                "Masta", value=bool(keg_awal.get("masta", 0)),
+                key="sl_keg_masta")
+            kegiatan["baitul_arqom"] = k3.checkbox(
+                "Baitul Arqom", value=bool(keg_awal.get("baitul", 0)),
+                key="sl_keg_baitul")
             semua_kegiatan = all(kegiatan.values())
             st.markdown(f"**Status kegiatan wajib: "
                         f"{'Sudah' if semua_kegiatan else 'Belum'}**")
             if st.button("💾 Simpan checklist AIK & kegiatan", key="btn_simpan_aik"):
-                db.simpan_checklist(
+                db.simpan_checklist_nilai(
                     "aik_dan_kegiatan",
                     ("Sudah" if semua_kegiatan and
                      (not aik["ada_aik"] or aik["semua_minimal_c"]) else "Belum"),
-                    "mentoring={}; masta={}; baitul={}".format(
-                        kegiatan["mentoring"], kegiatan["masta"],
-                        kegiatan["baitul_arqom"]))
+                    {"mentoring": 1 if kegiatan["mentoring"] else 0,
+                     "masta": 1 if kegiatan["masta"] else 0,
+                     "baitul": 1 if kegiatan["baitul_arqom"] else 0})
                 bersihkan_cache()
                 flash("sukses", "Checklist AIK & kegiatan disimpan.")
                 st.rerun()
@@ -2113,8 +3025,10 @@ def hal_syarat_lulus() -> None:
             status_tanggungan = ("Sudah" if (t1 and t2 and t3) else "Belum")
             st.markdown(f"**Status bebas tanggungan: {status_tanggungan}**")
             if st.button("💾 Simpan checklist tanggungan", key="btn_simpan_tangg"):
-                db.simpan_checklist("bebas_tanggungan", status_tanggungan,
-                                    f"adm={t1}; perpus={t2}; repo={t3}")
+                db.simpan_checklist_nilai(
+                    "bebas_tanggungan", status_tanggungan,
+                    {"adm": 1 if t1 else 0, "perpus": 1 if t2 else 0,
+                     "repo": 1 if t3 else 0})
                 bersihkan_cache()
                 flash("sukses", "Checklist bebas tanggungan disimpan.")
                 st.rerun()
@@ -2238,8 +3152,9 @@ def hal_statistik() -> None:
     mk_aktif = aktif.get("mk", []) or []
     mk_semua = calc.semua_mk_semua_semester(data_semester)
 
-    tab1, tab2, tab3 = st.tabs(
-        ["Sebaran Nilai", "Kontribusi Mata Kuliah", "Dampak Perbaikan Nilai"])
+    tab1, tab2, tab3, tab4 = st.tabs(
+        ["Sebaran Nilai", "Kontribusi Mata Kuliah", "Dampak Perbaikan Nilai",
+         "MK Diulang & Penghambat"])
 
     # --------------------------------------------------------------
     # 1) Sebaran Nilai (Altair)
@@ -2323,6 +3238,50 @@ def hal_statistik() -> None:
             st.dataframe(df_dampak, hide_index=True, width="stretch")
 
 
+    with tab4:
+        st.subheader("MK Diulang & Penghambat")
+        diulang = calc.jumlah_mata_kuliah_diulang(data_semester)
+        st.write(f"Jumlah mata kuliah yang diulang (muncul lebih dari sekali): "
+                 f"**{diulang}**")
+        nama_terakhir = {}
+        for sm in data_semester:
+            for mk in sm.get("mk", []):
+                nm = calc.normalisasi_nama(mk.get("nama"))
+                if nm:
+                    nama_terakhir[nm] = (mk.get("nama"), mk.get("nilai"),
+                                         sm.get("nama"))
+        freq = {}
+        for sm in data_semester:
+            for mk in sm.get("mk", []):
+                nm = calc.normalisasi_nama(mk.get("nama"))
+                if nm:
+                    freq[nm] = freq.get(nm, 0) + 1
+        baris = []
+        for nm, jumlah in sorted(freq.items(), key=lambda x: -x[1]):
+            if jumlah > 1:
+                nm_tampil, nilai, sm_nama = nama_terakhir[nm]
+                baris.append({"Mata kuliah": nm_tampil, "Diambil": jumlah,
+                              "Nilai terakhir": nilai, "Semester terakhir": sm_nama})
+        if baris:
+            st.dataframe(pd.DataFrame(baris), hide_index=True, width="stretch")
+            st.download_button("⬇️ Unduh MK diulang (CSV)",
+                               data=pd.DataFrame(baris).to_csv(index=False).encode("utf-8"),
+                               file_name="mk_diulang.csv", mime="text/csv")
+        else:
+            st.info("Tidak ada mata kuliah yang diulang.")
+
+        d_e = []
+        for nm, (nm_tampil, nilai, sm_nama) in nama_terakhir.items():
+            if str(nilai or "").upper() in ("D", "E"):
+                d_e.append({"Mata kuliah": nm_tampil, "Nilai": nilai,
+                            "Semester terakhir": sm_nama})
+        st.markdown("**Mata kuliah bernilai D/E (percobaan terakhir)**")
+        if d_e:
+            st.dataframe(pd.DataFrame(d_e), hide_index=True, width="stretch")
+        else:
+            st.success("Tidak ada mata kuliah bernilai D/E.")
+
+
 def hal_kelas_bimbingan() -> None:
     """Menu mahasiswa 'Kelas Bimbingan' (dosen wali)."""
     dosen_page.hal_kelas_bimbingan(_id_aktif)
@@ -2350,14 +3309,21 @@ GRUP_MENU = {
         ("📊 Skenario Semester Depan", hal_skenario),
         ("🔁 Simulasi Ulang Nilai", hal_ulang_nilai),
         ("🎯 Target Saya", hal_target),
+        ("🗓️ Rencana Studi", hal_rencana_studi),
+        ("🤝 Kontrak Belajar", hal_kontrak_belajar),
         ("📊 Statistik Nilai", hal_statistik),
     ],
     "Lainnya": [
         ("🏫 Kelas Bimbingan", hal_kelas_bimbingan),
         ("📨 Meja Perwalian", hal_meja_perwalian_mahasiswa),
         ("🎓 Syarat Lulus UMS", hal_syarat_lulus),
+        ("📜 KHS & Transkrip", hal_khs_transkrip),
+        ("💰 Kesiapan Beasiswa", hal_kesiapan_beasiswa),
+        ("🎫 Kartu Terbang", hal_kartu_terbang),
+        ("🌡️ Peta Panas Pribadi", hal_peta_panas_pribadi),
         ("⚙️ Pengaturan", hal_pengaturan),
         ("💾 Data", hal_data),
+        ("🔐 Keamanan Akun", hal_keamanan_akun),
     ],
 }
 
@@ -2373,12 +3339,19 @@ SLUG_HALAMAN = {
     "📊 Skenario Semester Depan": "skenario-semester-depan",
     "🔁 Simulasi Ulang Nilai": "simulasi-ulang-nilai",
     "🎯 Target Saya": "target-saya",
+    "🗓️ Rencana Studi": "rencana-studi",
+    "🤝 Kontrak Belajar": "kontrak-belajar",
     "📊 Statistik Nilai": "statistik-nilai",
     "🏫 Kelas Bimbingan": "kelas-bimbingan",
     "📨 Meja Perwalian": "meja-perwalian",
     "🎓 Syarat Lulus UMS": "syarat-lulus-ums",
+    "📜 KHS & Transkrip": "khs-transkrip",
+    "💰 Kesiapan Beasiswa": "kesiapan-beasiswa",
+    "🎫 Kartu Terbang": "kartu-terbang",
+    "🌡️ Peta Panas Pribadi": "peta-panas-pribadi",
     "⚙️ Pengaturan": "pengaturan",
     "💾 Data": "data",
+    "🔐 Keamanan Akun": "keamanan-akun",
 }
 
 HALAMAN = {
@@ -2422,6 +3395,7 @@ GRUP_MENU_DOSEN = {
         ("🕵️ Jejak Akses", "jejak_akses_dosen"),
         ("📦 Ekspor", "ekspor_dosen"),
         ("⚙️ Pengaturan", "pengaturan_dosen"),
+        ("🔐 Keamanan Akun", "keamanan_akun_dosen"),
     ],
 }
 
@@ -2442,6 +3416,7 @@ SLUG_HALAMAN_DOSEN = {
     "🕵️ Jejak Akses": "jejak-akses-dosen",
     "📦 Ekspor": "ekspor-dosen",
     "⚙️ Pengaturan": "pengaturan-dosen",
+    "🔐 Keamanan Akun": "keamanan-akun-dosen",
 }
 
 
@@ -2517,6 +3492,10 @@ def _halaman_dosen_ekspor() -> None:
     dosen_page.hal_ekspor_dosen(_id_aktif)
 
 
+def _halaman_keamanan_akun() -> None:
+    hal_keamanan_akun()
+
+
 HALAMAN_DOSEN = {
     "beranda_dosen": st.Page(
         _halaman_dosen_beranda, title="🏠 Beranda Dosen Wali",
@@ -2570,6 +3549,9 @@ HALAMAN_DOSEN = {
     "pengaturan_dosen": st.Page(
         _halaman_dosen_pengaturan, title="⚙️ Pengaturan",
         url_path=SLUG_HALAMAN_DOSEN["⚙️ Pengaturan"]),
+    "keamanan_akun_dosen": st.Page(
+        _halaman_keamanan_akun, title="🔐 Keamanan Akun",
+        url_path=SLUG_HALAMAN_DOSEN["🔐 Keamanan Akun"]),
 }
 
 # Dipakai dosen_page untuk berpindah halaman tanpa nama halaman di dalam file.
@@ -2692,6 +3674,19 @@ def tampilkan_identitas_sidebar() -> None:
     nama = _pengguna_aktif.get("nama") or _id_aktif or "Pengguna"
     peran = auth.label_peran(_peran_aktif or "Tamu")
     with st.sidebar:
+        if _peran_aktif != auth.PERAN_TAMU:
+            if st.button("🔐 Keamanan Akun", key="sidebar_ke_keamanan",
+                         width="stretch"):
+                st.switch_page(HALAMAN["🔐 Keamanan Akun"])
+        st.caption("Tampilan")
+        pilihan_tema = st.selectbox(
+            "Tema", ["Terang", "Gelap (beta)"], key="pengaturan_tema",
+            index=0, label_visibility="collapsed")
+        if pilihan_tema.startswith("Gelap"):
+            st.markdown("""<style>
+.stApp { filter: invert(0.92) hue-rotate(180deg); }
+.stApp img, .stApp video { filter: invert(1) hue-rotate(180deg); }
+</style>""", unsafe_allow_html=True)
         st.divider()
         if _peran_aktif == auth.PERAN_TAMU:
             st.caption(f"Kode data tamu: `{_id_aktif}`")

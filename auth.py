@@ -498,6 +498,15 @@ class PenyimpananAuth(ABC):
     @abstractmethod
     def ambil_kunci_rahasia(self) -> str: ...
 
+    @abstractmethod
+    def perbarui_nama(self, peran: str, id_user: str, nama: str) -> None: ...
+
+    @abstractmethod
+    def daftar_sesi(self, peran: str, id_user: str) -> list[dict]: ...
+
+    @abstractmethod
+    def hapus_akun(self, peran: str, id_user: str) -> None: ...
+
 
 class SQLiteAuthStore(PenyimpananAuth):
     """Penyimpanan SQLite untuk akun, sesi, dan kunci sesi.
@@ -668,6 +677,40 @@ class SQLiteAuthStore(PenyimpananAuth):
                 "SELECT nilai FROM rahasia_auth WHERE nama = 'kunci_sesi'"
             ).fetchone()
         return str(row["nilai"])
+
+    def perbarui_nama(self, peran: str, id_user: str, nama: str) -> None:
+        self.siapkan()
+        with self._koneksi() as conn:
+            conn.execute(
+                "UPDATE akun SET nama = ?, diperbarui_pada = ? "
+                "WHERE peran = ? AND id_user = ?",
+                (str(nama or "").strip(),
+                 datetime.now(timezone.utc).isoformat(),
+                 peran, id_user),
+            )
+
+    def daftar_sesi(self, peran: str, id_user: str) -> list[dict]:
+        self.siapkan()
+        with self._koneksi() as conn:
+            rows = conn.execute(
+                "SELECT token_hash, peran, id_user, kedaluwarsa, dibuat_pada "
+                "FROM sesi WHERE peran = ? AND id_user = ? "
+                "ORDER BY dibuat_pada DESC",
+                (peran, id_user),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def hapus_akun(self, peran: str, id_user: str) -> None:
+        self.siapkan()
+        with self._koneksi() as conn:
+            conn.execute(
+                "DELETE FROM akun WHERE peran = ? AND id_user = ?",
+                (peran, id_user),
+            )
+            conn.execute(
+                "DELETE FROM sesi WHERE peran = ? AND id_user = ?",
+                (peran, id_user),
+            )
 
 
 def _store(store: PenyimpananAuth | None = None) -> PenyimpananAuth:
@@ -1017,6 +1060,100 @@ def hapus_semua_sesi(peran: str, id_user: str,
         return
     _store(store).hapus_sesi_akun(
         peran_baku, normalisasi_id(peran_baku, id_user))
+
+
+# ---------------------------------------------------------------------------
+# PENGELOLAAN AKUN (ganti sandi, ganti nama, sesi, hapus)
+# ---------------------------------------------------------------------------
+def ubah_password(peran: str, id_user: str, password_lama: str,
+                  password_baru: str,
+                  store: PenyimpananAuth | None = None) -> dict:
+    """Mengganti password dengan verifikasi password lama.
+
+    Mengembalikan kamus {ok, alasan, pesan, kode_pemulihan}. Kode pemulihan
+    baru dibuat sekali (tetap untuk reset bila lupa). Sesi lain tidak dihapus
+    otomatis agar pengguna tidak keluar dari perangkat ini; gunakan
+    ``hapus_semua_sesi`` bila diperlukan.
+    """
+    peran_baku = normalisasi_peran(peran)
+    if not peran_baku:
+        return {"ok": False, "alasan": "peran_tidak_valid",
+                "pesan": "Peran tidak dikenali."}
+    id_bersih = normalisasi_id(peran_baku, id_user)
+    simpanan = _store(store)
+    akun = simpanan.ambil_akun(peran_baku, id_bersih) if id_bersih else None
+    if not akun:
+        return {"ok": False, "alasan": "akun_tidak_ada",
+                "pesan": "Akun tidak ditemukan."}
+    if not periksa_password(password_lama, akun.get("password_hash", "")):
+        return {"ok": False, "alasan": "password_lama_salah",
+                "pesan": "Password lama tidak cocok."}
+    if not aturan_password(password_baru)["memenuhi"]:
+        return {"ok": False, "alasan": "password_lemah",
+                "pesan": PESAN_PASSWORD_LEMAH}
+    if periksa_password(password_baru, akun.get("password_hash", "")):
+        return {"ok": False, "alasan": "password_sama",
+                "pesan": "Password baru tidak boleh sama dengan password lama."}
+    kode_baru = buat_kode_pemulihan()
+    password_hash = hash_password(password_baru)
+    kode_hash = hash_kode_pemulihan(kode_baru)
+    simpanan.perbarui_password(peran_baku, id_bersih, password_hash, kode_hash)
+    return {
+        "ok": True,
+        "akun": _akun_publik(akun),
+        "pesan": "Password berhasil diganti.",
+        "kode_pemulihan": kode_baru,
+    }
+
+
+def ubah_nama_akun(peran: str, id_user: str, nama_baru: str,
+                   store: PenyimpananAuth | None = None) -> dict:
+    """Mengganti nama tampilan akun (bukan id/NIM)."""
+    peran_baku = normalisasi_peran(peran)
+    nama = str(nama_baru or "").strip()
+    if not peran_baku:
+        return {"ok": False, "pesan": "Peran tidak dikenali."}
+    if not nama:
+        return {"ok": False, "pesan": "Nama belum diisi."}
+    id_bersih = normalisasi_id(peran_baku, id_user)
+    simpanan = _store(store)
+    akun = simpanan.ambil_akun(peran_baku, id_bersih) if id_bersih else None
+    if not akun:
+        return {"ok": False, "pesan": "Akun tidak ditemukan."}
+    simpanan.perbarui_nama(peran_baku, id_bersih, nama)
+    return {"ok": True, "akun": {
+        "id": id_bersih, "nama": nama, "peran": peran_baku}}
+
+
+def daftar_sesi_akun(peran: str, id_user: str,
+                     store: PenyimpananAuth | None = None) -> list[dict]:
+    """Daftar sesi aktif (kedaluwarsa belum lewat) milik satu akun."""
+    peran_baku = normalisasi_peran(peran)
+    if not peran_baku:
+        return []
+    id_bersih = normalisasi_id(peran_baku, id_user)
+    simpanan = _store(store)
+    now = _utcnow()
+    hasil = []
+    for sesi in simpanan.daftar_sesi(peran_baku, id_bersih):
+        kedaluwarsa = _parse_waktu(sesi.get("kedaluwarsa"))
+        if kedaluwarsa and kedaluwarsa > now:
+            hasil.append(sorted(sesi.items()))
+    return [dict(h) for h in hasil]
+
+
+def hapus_akun_sendiri(peran: str, id_user: str,
+                       store: PenyimpananAuth | None = None) -> dict:
+    """Menghapus akun beserta sesinya (konfirmasi dilakukan di UI)."""
+    peran_baku = normalisasi_peran(peran)
+    if not peran_baku:
+        return {"ok": False, "pesan": "Peran tidak dikenali."}
+    id_bersih = normalisasi_id(peran_baku, id_user)
+    simpanan = _store(store)
+    if not simpanan.ambil_akun(peran_baku, id_bersih):
+        return {"ok": False, "pesan": "Akun tidak ditemukan."}
+    simpanan.hapus_akun(peran_baku, id_bersih)
+    return {"ok": True, "pesan": "Akun berhasil dihapus."}
 
 
 # ---------------------------------------------------------------------------

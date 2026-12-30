@@ -378,3 +378,37 @@ mahasiswa + gerbang URL).
    dinilai) ÷ (bobot sisa ÷ 100).
 5. **IPK maksimum semester depan** = (total mutu + 4 × SKS semester depan) ÷
    (total SKS + SKS semester depan).
+
+## Pembaruan 30 Desember 2026 (revisi menu)
+
+- **README ini** kini mencakup menu baru mahasiswa: 🗓️ Rencana Studi,
+  🤝 Kontrak Belajar, 📜 KHS & Transkrip, 💰 Kesiapan Beasiswa,
+  🎫 Kartu Terbang, 🌡️ Peta Panas Pribadi, dan 🔐 Keamanan Akun.
+- **Keamanan akun**: ganti password (verifikasi password lama + kode
+  pemulihan baru), ganti nama tampilan, kelola sesi, hapus akun. Tersedia
+  untuk mahasiswa maupun dosen wali.
+- **Nilai Akhir** sekarang menyimpan banyak mata kuliah (`nilai_akhir_mk`),
+  punya simulasi geser komponen, daftar tersimpan, dan tombol
+  "📨 Kirim ke IP Semester".
+- **IP Semester**: tombol ☀️ Tambah Semester Antara, peringatan beban SKS
+  (batas 24/20 dapat diubah di Pengaturan), dan penanda semester antara.
+- **Simulasi Ulang Nilai**: pilih mata kuliah dari data (bukan ketik bebas),
+  tampilkan perubahan IPK dan predikat.
+- **Data**: bagian "Cadangkan & pulihkan" (file `.mygpa`) dan peringatan
+  penyimpanan sementara Streamlit Cloud. `reset_semua` kini membersihkan
+  seluruh tabel akademik.
+- **Pengaturan**: bagian "Aturan akademik" (batas SKS, target SKS lulus,
+  IPK min, batas SKS D, similarity, Cumlaude, skor bahasa, SKPI) dan
+  pembulatan angka.
+- **Dosen wali**: empty-state bermakna di semua halaman (5 bagian: apa ini,
+  langkah, contoh, tombol aksi), kartu aktivitas terbaru di Beranda,
+  ringkasan angka di Daftar Mahasiswa & Lampu, status baca pengumuman,
+  unggah/unduh CSV daftar & jejak akses, salin kode & tautan undangan
+  `?kelas=KODE`, ubah/arsip kelas, template pengumuman, dan tombol aksi
+  cepat di Detail Mahasiswa.
+- **Sinkronisasi target**: mengubah Target IPK di Target Saya/Profil
+  langsung terbaca di Dashboard, IPK Kumulatif, dan lampu dosen.
+- **Checklist Syarat Lulus**: nilai SKPI, skor bahasa, checkbox kegiatan/
+  tanggungan kini dimuat ulang dari SQLite (`simpan_checklist_nilai`).
+- **Uji baru**: `tests/test_revisi_2026.py` (akun, multi-MK, cadangan,
+  aturan, target sync, kelas baru).

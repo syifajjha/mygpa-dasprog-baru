@@ -21,6 +21,7 @@ import calc
 import db
 import kelas
 import lampu
+import ui_komponen
 
 # ---------------------------------------------------------------------------
 # KONSTANTA & GAYA
@@ -301,6 +302,64 @@ def _tabel_ke_dataframe(daftar: list[dict]) -> pd.DataFrame:
     } for m in daftar])
 
 
+def _pindah(nama: str) -> None:
+    """Callback pindah halaman dosen (untuk tombol di empty-state)."""
+    _halaman = HALAMAN_DOSEN.get(nama)
+    if _halaman is not None:
+        st.switch_page(_halaman)
+
+
+def _kosong_kelas(judul: str, penjelasan: str, contoh: str | None = None,
+                  catatan: str | None = None) -> None:
+    """Empty-state bersama saat dosen belum punya kelas."""
+    ui_komponen.kartu_kosong(
+        judul, penjelasan,
+        langkah=["Buat kelas bimbingan & tahun ajaran.",
+                 "Bagikan kode kelas / tautan undangan ke mahasiswa.",
+                 "Setujui permintaan gabung; data langsung tampil di sini."],
+        contoh=contoh,
+        tombol=[
+            ("➕ Buat kelas pertama", "dosen_kosong_buat_kelas",
+             lambda: _pindah("kelas_bimbingan_dosen")),
+            ("📖 Lihat panduan", "dosen_kosong_panduan",
+             lambda: st.session_state.update({"dosen_panduan_buka": True})),
+        ],
+        catatan=catatan, ikon="📚")
+
+
+def _kosong_detail() -> None:
+    ui_komponen.kartu_kosong(
+        "Belum ada mahasiswa dipilih",
+        "Pilih satu mahasiswa dari Daftar Mahasiswa untuk melihat kartu "
+        "detail: status lampu beserta alasannya, tren IP, nilai per semester, "
+        "target vs capaian, dan syarat kelulusan yang belum terpenuhi.",
+        langkah=["Buka Daftar Mahasiswa.",
+                 "Pilih mahasiswa pada kolom “Pilih mahasiswa”.",
+                 "Tekan tombol “👁️ Buka Detail”."],
+        contoh="Status lampu + tren IP + target vs capaian + syarat belum.",
+        tombol=[("👥 Buka Daftar Mahasiswa", "dosen_kosong_detail_daftar",
+                 lambda: _pindah("daftar_mahasiswa"))])
+
+
+def _kosong_anggota(judul: str, contoh: str | None = None,
+                    catatan: str | None = None) -> None:
+    """Empty-state saat kelas ada tetapi belum ada anggota aktif."""
+    ui_komponen.kartu_kosong(
+        judul,
+        "Kelas sudah dibuat, tetapi belum ada mahasiswa yang aktif bergabung. "
+        "Bagikan kode kelas Anda; setelah mahasiswa bergabung dan disetujui, "
+        "halaman ini akan terisi otomatis.",
+        langkah=["Salin kode kelas dari menu Kelas Bimbingan.",
+                 "Mahasiswa memasukkan kode di menu Kelas Bimbingan miliknya.",
+                 "Setujui permintaan bergabung; data langsung tampil."],
+        contoh=contoh,
+        tombol=[
+            ("🏫 Buka Kelas Bimbingan", "dosen_kosong_kelas_anggota",
+             lambda: _pindah("kelas_bimbingan_dosen")),
+        ],
+        catatan=catatan, ikon="👥")
+
+
 # ===========================================================================
 # SISI MAHASISWA: KELAS BIMBINGAN
 # ===========================================================================
@@ -318,6 +377,11 @@ def hal_kelas_bimbingan(nim: str) -> None:
 
     # ---------------- Kode kelas + layar persetujuan ----------------
     st.subheader("Gabung dengan kode kelas")
+    kode_query = st.query_params.get("kelas")
+    if isinstance(kode_query, list):
+        kode_query = kode_query[0] if kode_query else ""
+    if kode_query and not st.session_state.get("mhs_kode_kelas"):
+        st.session_state["mhs_kode_kelas"] = str(kode_query).upper()[:6]
     kode = st.text_input(
         "Kode kelas", key="mhs_kode_kelas", max_chars=6,
         placeholder="contoh: AB2CDE",
@@ -378,6 +442,10 @@ def hal_kelas_bimbingan(nim: str) -> None:
             if status == "menunggu":
                 st.caption("Data belum bisa dilihat dosen wali sampai "
                            "permintaan disetujui.")
+            if status == "ditolak":
+                st.caption("Ditolak oleh dosen wali. Kamu bisa mengajukan "
+                           "ulang dengan kode yang sama bila pendaftaran "
+                           "masih dibuka.")
             if st.button("Keluar dari kelas",
                          key=f"mhs_keluar_kelas_{item['id']}",
                          type="secondary"):
@@ -417,10 +485,13 @@ def hal_beranda_dosen(dosen: str, nama: str) -> None:
 
     kelas_list = kelas.daftar_kelas(dosen)
     if not kelas_list:
-        st.markdown("### Belum ada kelas bimbingan")
-        st.info("Ayo buat kelas pertamamu! Setelah itu bagikan kode kelas "
-                "kepada mahasiswa wali supaya mereka bisa mengajukan "
-                "bergabung.")
+        _kosong_kelas(
+            "Belum ada kelas bimbingan",
+            "Kelas adalah pintu masuk semua fitur perwalian: lampu, peta panas, "
+            "meja perwalian, dan lembar bimbingan. Buat satu kelas, bagikan "
+            "kodenya, lalu setujui mahasiswa yang bergabung.",
+            contoh="6 kartu “Perlu perhatian hari ini”, daftar kiriman rencana, "
+                   "dan tindak lanjut belum selesai.")
         if st.button("➕ Buat kelas pertama",
                      key="dosen_buat_kelas_pertama", type="primary"):
             _ke_halaman("kelas_bimbingan_dosen")
@@ -475,6 +546,23 @@ def hal_beranda_dosen(dosen: str, nama: str) -> None:
                         lampu.STATUS_BELUM)
                     _ke_halaman("daftar_mahasiswa")
 
+    # Aktivitas terbaru (5 baris) — dari tabel yang sudah ada
+    st.divider()
+    st.subheader("Aktivitas terbaru")
+    aktivitas = []
+    try:
+        for k in perwalian.daftar_kiriman_dosen(dosen)[:5]:
+            aktivitas.append((k.get("waktu_tampil", ""),
+                              f"Kiriman rencana dari {k.get('nama_mahasiswa')} "
+                              f"({k.get('status')})"))
+    except Exception:
+        pass
+    for waktu, teks in sorted(aktivitas, reverse=True)[:5]:
+        st.markdown(f"- {teks} · {waktu}")
+    if not aktivitas:
+        st.caption("Belum ada aktivitas tercatat. Aktivitas muncul setelah "
+                   "mahasiswa mengirim rencana atau Anda menulis catatan.")
+
     if tindak_belum:
         st.divider()
         st.subheader("Tindak lanjut yang belum selesai")
@@ -525,7 +613,11 @@ def hal_ringkasan_kelas(dosen: str) -> None:
     _tombol_kembali()
 
     if not kelas.daftar_kelas(dosen):
-        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        _kosong_kelas(
+            "Belum ada kelas — fitur ini menunggu kelas pertamamu",
+            "Halaman ini membaca data kelas bimbingan milikmu. Kelas adalah "
+            "pintu masuk semua fitur perwalian.",
+            contoh="Tabel mahasiswa aktif, status lampu, dan rekap kelas.")
         return
 
     kelas_id = _pilihan_kelas(dosen, "dosen_ringkasan_kelas")
@@ -551,11 +643,21 @@ def hal_ringkasan_kelas(dosen: str) -> None:
                           lampu.STATUS_MERAH, lampu.STATUS_BELUM)])
         st.dataframe(df_status, hide_index=True, width="stretch")
 
+    berdata = sum(1 for m in daftar if m.get("ipk") is not None)
+    st.progress(min(1.0, berdata / max(1, lampu.MIN_ANGGOTA_AGREGAT)),
+                text=(f"{berdata} dari {lampu.MIN_ANGGOTA_AGREGAT} mahasiswa "
+                      f"berdata (minimal {lampu.MIN_ANGGOTA_AGREGAT} untuk "
+                      "ringkasan kelas)"))
     if not ringkas["cukup"]:
         st.warning(lampu.PESAN_AGREGAT_KURANG)
+        sisa = max(0, lampu.MIN_ANGGOTA_AGREGAT - berdata)
         st.caption("Ringkasan rata-rata dan sebaran predikat akan tampil "
                    f"bila anggota aktif minimal {lampu.MIN_ANGGOTA_AGREGAT} "
-                   "orang.")
+                   f"orang. Tersisa {sisa} mahasiswa berdata lagi.")
+        st.caption("Salin pengingat untuk mahasiswa yang belum mengisi data:")
+        st.code("Halo! Jangan lupa isi nilai semester ini di MyGPA (menu IP "
+                "Semester) supaya dosen wali bisa membantu memantau studi. "
+                "Terima kasih.", language="text")
         return
 
     st.subheader("Sebaran predikat")
@@ -632,7 +734,11 @@ def hal_kelas_bimbingan_dosen(dosen: str) -> None:
 
     daftar_kelas = kelas.daftar_kelas(dosen)
     if not daftar_kelas:
-        st.info("Belum ada kelas bimbingan. Buat kelas pertamamu di atas.")
+        _kosong_kelas(
+            "Belum ada kelas bimbingan",
+            "Gunakan formulir di atas untuk membuat kelas pertamamu, lalu "
+            "bagikan kode kelas kepada mahasiswa wali.",
+            contoh="Daftar kelas dengan kode 6 karakter dan tombol kelola.")
         return
 
     # ---------------- Daftar kelas ----------------
@@ -656,7 +762,13 @@ def hal_kelas_bimbingan_dosen(dosen: str) -> None:
                     f"<span class='dosen-kode-kelas'>{item['kode']}</span>",
                     unsafe_allow_html=True)
                 st.caption("Pendaftaran: "
-                           f"{'BUKA' if status_buka else 'TUTUP'}")
+                           f"{'BUKA' if status_buka else 'TUTUP'}"
+                           + (f" · selesai {'ya' if item.get('selesai') else 'tidak'}")
+                           + (f" · batas daftar {item.get('batas_daftar')}"
+                              if item.get("batas_daftar") else ""))
+                st.code(f"Kode kelas: {item['kode']}", language="text")
+                tautan = f"?kelas={item['kode']}"
+                st.caption(f"Tautan undangan: `{tautan}`")
             with tombol_col:
                 if st.button("🔄 Buat ulang kode",
                              key=f"dosen_ganti_kode_{item['id']}",
@@ -707,6 +819,29 @@ def hal_kelas_bimbingan_dosen(dosen: str) -> None:
                                 "ditolak.")
                             st.rerun()
 
+            with st.expander(f"⚙️ Ubah / arsip kelas {item['nama']}"):
+                kc1, kc2 = st.columns(2)
+                nama_baru = kc1.text_input("Nama kelas baru",
+                                           value=item["nama"],
+                                           key=f"dosen_nama_kelas_{item['id']}")
+                tahun_baru = kc2.text_input("Tahun ajaran",
+                                            value=item["tahun_ajaran"] or "",
+                                            key=f"dosen_tahun_kelas_{item['id']}")
+                if st.button("💾 Simpan nama/tahun",
+                             key=f"dosen_simpan_kelas_{item['id']}"):
+                    db.ubah_kelas(item["id"], dosen, nama=nama_baru,
+                                  tahun_ajaran=tahun_baru)
+                    st.session_state["flash"] = ("sukses", "Kelas diperbarui.")
+                    st.rerun()
+                st.caption("Arsipkan kelas yang sudah selesai agar tidak "
+                           "mengganggu daftar kelas aktif.")
+                if st.button("📦 Arsipkan kelas ini",
+                             key=f"dosen_arsip_kelas_{item['id']}"):
+                    db.arsipkan_kelas(item["id"], dosen)
+                    st.session_state["flash"] = ("peringatan",
+                                                 "Kelas diarsipkan.")
+                    st.rerun()
+
             # Anggota aktif
             if anggota:
                 with st.expander(f"Anggota aktif ({len(anggota)})"):
@@ -734,13 +869,19 @@ def hal_daftar_mahasiswa(dosen: str) -> None:
     _tombol_kembali()
 
     if not kelas.daftar_kelas(dosen):
-        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        _kosong_kelas(
+            "Belum ada kelas — fitur ini menunggu kelas pertamamu",
+            "Halaman ini membaca data kelas bimbingan milikmu. Kelas adalah "
+            "pintu masuk semua fitur perwalian.",
+            contoh="Tabel mahasiswa aktif, status lampu, dan rekap kelas.")
         return
 
     kelas_id = _pilihan_kelas(dosen, KUNCI_FILTER_KELAS)
     daftar = kelas.daftar_mahasiswa_dosen(dosen, kelas_id)
     if not daftar:
-        st.info("Belum ada anggota aktif di kelas ini.")
+        _kosong_anggota(
+            "Belum ada anggota aktif di kelas ini",
+            contoh="Daftar mahasiswa aktif beserta status lampu & IPK.")
         return
 
     cari = st.text_input(
@@ -768,12 +909,28 @@ def hal_daftar_mahasiswa(dosen: str) -> None:
 
     st.caption(f"Menampilkan {len(tersaring)} dari {len(daftar)} mahasiswa "
                f"aktif.")
+    # Ringkasan angka kelas
+    ringkasan_angka = {"Merah": 0, "Kuning": 0, "Hijau": 0, "Belum ada data": 0}
+    for m in daftar:
+        st_m = m.get("status", "Belum ada data")
+        if st_m in ringkasan_angka:
+            ringkasan_angka[st_m] += 1
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Total aktif", len(daftar))
+    c2.metric("Merah", ringkasan_angka["Merah"])
+    c3.metric("Belum ada data", ringkasan_angka["Belum ada data"])
+    c4.metric("Hijau", ringkasan_angka["Hijau"])
+
     if not tersaring:
         st.warning("Tidak ada mahasiswa yang cocok dengan pencarian/filter.")
         return
 
-    st.dataframe(_tabel_ke_dataframe(tersaring), hide_index=True,
-                 width="stretch")
+    df_tabel = _tabel_ke_dataframe(tersaring)
+    st.dataframe(df_tabel, hide_index=True, width="stretch")
+    st.download_button("⬇️ Unduh daftar mahasiswa (CSV)",
+                       data=df_tabel.to_csv(index=False).encode("utf-8"),
+                       file_name="daftar_mahasiswa.csv", mime="text/csv",
+                       key="dosen_unduh_daftar_csv")
 
     st.subheader("Buka detail mahasiswa")
     pilihan = {
@@ -798,7 +955,7 @@ def hal_detail_mahasiswa(dosen: str) -> None:
     nim = str(st.session_state.get(KUNCI_DETAIL_NIM) or "").strip().upper()
     kelas_id = st.session_state.get(KUNCI_DETAIL_KELAS)
     if not nim:
-        st.info("Pilih mahasiswa dulu di menu Daftar Mahasiswa.")
+        _kosong_detail()
         return
 
     # Pemeriksaan hak akses + pencatatan jejak akses di sisi server.
@@ -812,6 +969,15 @@ def hal_detail_mahasiswa(dosen: str) -> None:
     st.subheader(f"{data['nama']} — {data['nim']}")
     st.caption(f"Kelas: {data['kelas_nama']} · pembaruan terakhir: "
                f"{data['waktu_pembaruan']}")
+    aksi = st.columns(4)
+    if aksi[0].button("✏️ Catatan", key="detail_ke_catatan"):
+        _ke_halaman("catatan_tindak_lanjut")
+    if aksi[1].button("📨 Meja Perwalian", key="detail_ke_meja"):
+        _ke_halaman("meja_perwalian_dosen")
+    if aksi[2].button("🎯 Target", key="detail_ke_jalur"):
+        _ke_halaman("jalur_lulus")
+    if aksi[3].button("🧪 Simulasi", key="detail_ke_simulasi"):
+        _ke_halaman("ruang_simulasi_bantuan")
 
     status = data["status"]
     with st.container(border=True):
@@ -915,7 +1081,11 @@ def hal_lampu_lalu_lintas(dosen: str) -> None:
     _tombol_kembali()
 
     if not kelas.daftar_kelas(dosen):
-        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        _kosong_kelas(
+            "Belum ada kelas — fitur ini menunggu kelas pertamamu",
+            "Halaman ini membaca data kelas bimbingan milikmu. Kelas adalah "
+            "pintu masuk semua fitur perwalian.",
+            contoh="Tabel mahasiswa aktif, status lampu, dan rekap kelas.")
         return
 
     kelas_id = _pilihan_kelas(dosen, "dosen_lampu_kelas")
@@ -942,12 +1112,25 @@ def hal_lampu_lalu_lintas(dosen: str) -> None:
         "Filter status", opsi_filter, index=opsi_filter.index(awal),
         key="dosen_filter_lampu_pilih")
 
-    tampil = [m for m in daftar
+    if not daftar:
+        _kosong_anggota(
+            "Belum ada anggota aktif di kelas ini",
+            contoh="Daftar mahasiswa aktif beserta status lampu & IPK.")
+        return
+    urutan_status = {lampu.STATUS_MERAH: 0, lampu.STATUS_KUNING: 1,
+                     lampu.STATUS_HIJAU: 2, lampu.STATUS_BELUM: 3}
+    daftar_urut = sorted(daftar, key=lambda m: urutan_status.get(m.get("status"), 9))
+    hitung_status = {}
+    for m in daftar:
+        hitung_status[m.get("status")] = hitung_status.get(m.get("status"), 0) + 1
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("🔴 Merah", hitung_status.get(lampu.STATUS_MERAH, 0))
+    c2.metric("🟡 Kuning", hitung_status.get(lampu.STATUS_KUNING, 0))
+    c3.metric("🟢 Hijau", hitung_status.get(lampu.STATUS_HIJAU, 0))
+    c4.metric("⚪ Belum ada data", hitung_status.get(lampu.STATUS_BELUM, 0))
+    tampil = [m for m in daftar_urut
               if filter_status == "Semua status"
               or m["status"] == filter_status]
-    if not daftar:
-        st.info("Belum ada anggota aktif di kelas ini.")
-        return
     if not tampil:
         st.info("Tidak ada mahasiswa dengan status tersebut.")
         return
@@ -982,7 +1165,11 @@ def hal_pengaturan_dosen(dosen: str) -> None:
     _tombol_kembali()
 
     if not kelas.daftar_kelas(dosen):
-        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        _kosong_kelas(
+            "Belum ada kelas — fitur ini menunggu kelas pertamamu",
+            "Halaman ini membaca data kelas bimbingan milikmu. Kelas adalah "
+            "pintu masuk semua fitur perwalian.",
+            contoh="Tabel mahasiswa aktif, status lampu, dan rekap kelas.")
         return
 
     kelas_id = _pilihan_kelas(dosen, "dosen_pengaturan_kelas")
@@ -1168,7 +1355,11 @@ def hal_meja_perwalian_dosen(dosen: str) -> None:
     _tombol_kembali()
 
     if not kelas.daftar_kelas(dosen):
-        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        _kosong_kelas(
+            "Belum ada kelas — fitur ini menunggu kelas pertamamu",
+            "Halaman ini membaca data kelas bimbingan milikmu. Kelas adalah "
+            "pintu masuk semua fitur perwalian.",
+            contoh="Tabel mahasiswa aktif, status lampu, dan rekap kelas.")
         return
 
     opsi_filter = ["Semua", "Menunggu", "Disetujui", "Perlu revisi"]
@@ -1192,6 +1383,9 @@ def hal_meja_perwalian_dosen(dosen: str) -> None:
 
     if not daftar:
         st.info("Belum ada kiriman rencana pada filter ini.")
+        st.caption("Minta mahasiswa membuka Skenario Semester Depan lalu "
+                   "menekan “Kirim ke dosen wali”. Kamu bisa mengirim "
+                   "pengumuman pengingat lewat menu Pengumuman.")
         return
 
     df = pd.DataFrame([{
@@ -1317,13 +1511,19 @@ def hal_ruang_simulasi_bantuan(dosen: str) -> None:
         unsafe_allow_html=True)
 
     if not kelas.daftar_kelas(dosen):
-        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        _kosong_kelas(
+            "Belum ada kelas — fitur ini menunggu kelas pertamamu",
+            "Halaman ini membaca data kelas bimbingan milikmu. Kelas adalah "
+            "pintu masuk semua fitur perwalian.",
+            contoh="Tabel mahasiswa aktif, status lampu, dan rekap kelas.")
         return
 
     kelas_id = _pilihan_kelas(dosen, "dosen_simulasi_kelas")
     daftar = kelas.daftar_mahasiswa_dosen(dosen, kelas_id)
     if not daftar:
-        st.info("Belum ada anggota aktif di kelas ini.")
+        _kosong_anggota(
+            "Belum ada anggota aktif di kelas ini",
+            contoh="Daftar mahasiswa aktif beserta status lampu & IPK.")
         return
 
     opsi_mhs = {f"{m['nama']} — {m['nim']}": m for m in daftar}
@@ -1420,13 +1620,19 @@ def hal_lembar_bimbingan(dosen: str) -> None:
     _tombol_kembali()
 
     if not kelas.daftar_kelas(dosen):
-        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        _kosong_kelas(
+            "Belum ada kelas — fitur ini menunggu kelas pertamamu",
+            "Halaman ini membaca data kelas bimbingan milikmu. Kelas adalah "
+            "pintu masuk semua fitur perwalian.",
+            contoh="Tabel mahasiswa aktif, status lampu, dan rekap kelas.")
         return
 
     kelas_id = _pilihan_kelas(dosen, "dosen_lembar_kelas")
     daftar = kelas.daftar_mahasiswa_dosen(dosen, kelas_id)
     if not daftar:
-        st.info("Belum ada anggota aktif di kelas ini.")
+        _kosong_anggota(
+            "Belum ada anggota aktif di kelas ini",
+            contoh="Daftar mahasiswa aktif beserta status lampu & IPK.")
         return
 
     opsi_mhs = {f"{m['nama']} — {m['nim']}": m for m in daftar}
@@ -1488,7 +1694,11 @@ def hal_peta_panas(dosen: str) -> None:
     _tombol_kembali()
 
     if not kelas.daftar_kelas(dosen):
-        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        _kosong_kelas(
+            "Belum ada kelas — fitur ini menunggu kelas pertamamu",
+            "Halaman ini membaca data kelas bimbingan milikmu. Kelas adalah "
+            "pintu masuk semua fitur perwalian.",
+            contoh="Tabel mahasiswa aktif, status lampu, dan rekap kelas.")
         return
 
     c1, c2 = st.columns(2)
@@ -1499,7 +1709,9 @@ def hal_peta_panas(dosen: str) -> None:
         dosen, kelas_id, urutkan=("nim" if urutkan == "NIM" else "nama"),
         catat=True)
     if not peta["baris"]:
-        st.info("Belum ada anggota aktif di kelas ini.")
+        _kosong_anggota(
+            "Belum ada anggota aktif di kelas ini",
+            contoh="Kisi warna IP tiap mahasiswa per semester.")
         return
 
     # Legenda warna.
@@ -1616,13 +1828,19 @@ def hal_jalur_lulus(dosen: str) -> None:
         unsafe_allow_html=True)
 
     if not kelas.daftar_kelas(dosen):
-        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        _kosong_kelas(
+            "Belum ada kelas — fitur ini menunggu kelas pertamamu",
+            "Halaman ini membaca data kelas bimbingan milikmu. Kelas adalah "
+            "pintu masuk semua fitur perwalian.",
+            contoh="Tabel mahasiswa aktif, status lampu, dan rekap kelas.")
         return
 
     kelas_id = _pilihan_kelas(dosen, "dosen_jalur_kelas")
     daftar = kelas.daftar_mahasiswa_dosen(dosen, kelas_id)
     if not daftar:
-        st.info("Belum ada anggota aktif di kelas ini.")
+        _kosong_anggota(
+            "Belum ada anggota aktif di kelas ini",
+            contoh="Daftar mahasiswa aktif beserta status lampu & IPK.")
         return
 
     baris = []
@@ -1697,7 +1915,11 @@ def hal_penghambat(dosen: str) -> None:
     _tombol_kembali()
 
     if not kelas.daftar_kelas(dosen):
-        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        _kosong_kelas(
+            "Belum ada kelas — fitur ini menunggu kelas pertamamu",
+            "Halaman ini membaca data kelas bimbingan milikmu. Kelas adalah "
+            "pintu masuk semua fitur perwalian.",
+            contoh="Tabel mahasiswa aktif, status lampu, dan rekap kelas.")
         return
     kelas_id = _pilihan_kelas(dosen, "dosen_hambat_kelas")
     daftar = kelas.daftar_mahasiswa_dosen(dosen, kelas_id)
@@ -1738,12 +1960,18 @@ def hal_catatan_tindak_lanjut(dosen: str) -> None:
     _tombol_kembali()
 
     if not kelas.daftar_kelas(dosen):
-        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        _kosong_kelas(
+            "Belum ada kelas — fitur ini menunggu kelas pertamamu",
+            "Halaman ini membaca data kelas bimbingan milikmu. Kelas adalah "
+            "pintu masuk semua fitur perwalian.",
+            contoh="Tabel mahasiswa aktif, status lampu, dan rekap kelas.")
         return
     kelas_id = _pilihan_kelas(dosen, "dosen_catatan_kelas")
     daftar = kelas.daftar_mahasiswa_dosen(dosen, kelas_id)
     if not daftar:
-        st.info("Belum ada anggota aktif di kelas ini.")
+        _kosong_anggota(
+            "Belum ada anggota aktif di kelas ini",
+            contoh="Daftar mahasiswa aktif beserta status lampu & IPK.")
         return
 
     opsi_mhs = {f"{m['nama']} — {m['nim']}": m for m in daftar}
@@ -1881,7 +2109,11 @@ def hal_pengumuman_dosen(dosen: str) -> None:
 
     daftar_kelas = kelas.daftar_kelas(dosen)
     if not daftar_kelas:
-        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        _kosong_kelas(
+            "Belum ada kelas — pengumuman belum bisa dikirim",
+            "Pengumuman adalah pesan satu arah ke seluruh anggota aktif kelas. "
+            "Ia tampil di Beranda mahasiswa dan bisa mereka tutup.",
+            contoh="Kartu pengumuman “Jadwal perwalian” di Beranda mahasiswa.")
         return
 
     opsi = {f"{k['nama']} · {k['tahun_ajaran'] or '-'}": k["id"]
@@ -1890,10 +2122,29 @@ def hal_pengumuman_dosen(dosen: str) -> None:
                                key="dosen_pengumuman_kelas")
     kelas_id = opsi[label_kelas]
 
+    # Template pengumuman siap pakai
+    template = st.selectbox(
+        "Template (opsional)", ["(tulis sendiri)",
+                                "Jangan lupa isi data kuliah",
+                                "Jadwal perwalian"],
+        key="dosen_pengumuman_template")
+    teks_template_judul, teks_template_isi = "", ""
+    if template == "Jangan lupa isi data kuliah":
+        teks_template_judul = "Jangan lupa isi nilai di MyGPA"
+        teks_template_isi = ("Halo! Mohon lengkapi nilai semester ini di "
+                             "menu IP Semester agar dosen wali bisa memantau "
+                             "perkembangan studi.")
+    elif template == "Jadwal perwalian":
+        teks_template_judul = "Jadwal perwalian"
+        teks_template_isi = ("Jadwal pertemuan perwalian akan diumumkan. "
+                             "Silakan cek jadwal dan hadir tepat waktu.")
+    if template != "(tulis sendiri)":
+        st.caption(f"Judul: {teks_template_judul} — Isi: {teks_template_isi}")
+
     with st.form("form_pengumuman_dosen", clear_on_submit=True):
         judul = st.text_input("Judul", placeholder="Contoh: Jadwal perwalian")
         isi = st.text_area("Isi pengumuman",
-                           placeholder="Tulis pesan untuk mahasiswa…")
+                           placeholder="Isi pesan untuk mahasiswa…")
         berlaku = st.text_input(
             "Tanggal berlaku (opsional, YYYY-MM-DD)",
             placeholder="Contoh: 2027-01-10")
@@ -1917,7 +2168,8 @@ def hal_pengumuman_dosen(dosen: str) -> None:
             st.markdown(p.get("isi") or "-")
             st.caption(
                 f"Dikirim {p.get('dibuat_tampil')} · berlaku "
-                f"{p.get('berlaku_tampil') if p.get('berlaku') else '-'}")
+                f"{p.get('berlaku_tampil') if p.get('berlaku') else '-'} · "
+                f"anggota aktif {len(db.daftar_anggota_kelas(p['kelas_id'], 'aktif'))}")
             if st.button("Hapus pengumuman",
                          key=f"dosen_hapus_pengumuman_{p['id']}",
                          type="secondary"):
@@ -1944,15 +2196,31 @@ def hal_jejak_akses_dosen(dosen: str) -> None:
         st.warning("Tanggal 'Dari' lebih besar dari 'Sampai'.")
     daftar = tindak.jejak_akses_dosen(dosen, mulai_teks, selesai_teks)
     if not daftar:
-        st.info("Belum ada jejak akses pada rentang tanggal ini.")
+        ui_komponen.kartu_kosong(
+            "Belum ada jejak akses pada rentang tanggal ini",
+            "Setiap kali Anda membuka Detail Mahasiswa, Ruang Simulasi, "
+            "Lembar Bimbingan, Peta Panas, Meja Perwalian, atau Ekspor, "
+            "kejadiannya dicatat di sini dan bisa dilihat mahasiswa.",
+            contoh="Tabel waktu, mahasiswa, NIM, dan halaman yang dibuka.",
+            tombol=[("👥 Buka Daftar Mahasiswa", "dosen_kosong_jejak",
+                     lambda: _pindah("daftar_mahasiswa"))])
         return
     st.caption(f"{len(daftar)} catatan akses.")
-    st.dataframe(pd.DataFrame([{
+    df_jejak = pd.DataFrame([{
         "Waktu": j.get("waktu_tampil"),
         "Mahasiswa": j.get("nama_mahasiswa"),
         "NIM": j.get("mahasiswa"),
         "Halaman": j.get("halaman"),
-    } for j in daftar]), hide_index=True, width="stretch")
+    } for j in daftar])
+    st.dataframe(df_jejak, hide_index=True, width="stretch")
+    st.download_button("⬇️ Unduh jejak akses (CSV)",
+                       data=df_jejak.to_csv(index=False).encode("utf-8"),
+                       file_name="jejak_akses.csv", mime="text/csv",
+                       key="dosen_unduh_jejak_csv")
+    st.caption("Halaman yang tercatat: Detail Mahasiswa, Ruang Simulasi "
+               "Bantuan, Lembar Bimbingan, Peta Panas, Meja Perwalian, "
+               "Ekspor. Catatan ini juga bisa dilihat mahasiswa di menu "
+               "Kelas Bimbingan.")
 
 
 def hal_ekspor_dosen(dosen: str) -> None:
@@ -1963,7 +2231,11 @@ def hal_ekspor_dosen(dosen: str) -> None:
     _tombol_kembali()
 
     if not kelas.daftar_kelas(dosen):
-        st.info("Belum ada kelas. Buat kelas di menu Kelas Bimbingan.")
+        _kosong_kelas(
+            "Belum ada kelas — fitur ini menunggu kelas pertamamu",
+            "Halaman ini membaca data kelas bimbingan milikmu. Kelas adalah "
+            "pintu masuk semua fitur perwalian.",
+            contoh="Tabel mahasiswa aktif, status lampu, dan rekap kelas.")
         return
     kelas_id = _pilihan_kelas(dosen, "dosen_ekspor_kelas")
 

@@ -120,6 +120,13 @@ def siapkan_database(db_path: str | os.PathLike | None = None) -> None:
                 sks           REAL NOT NULL DEFAULT 0,
                 komponen_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS nilai_akhir_mk (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                nama_mk       TEXT NOT NULL DEFAULT '',
+                sks           REAL NOT NULL DEFAULT 0,
+                komponen_json TEXT NOT NULL,
+                dibuat        TEXT NOT NULL DEFAULT ''
+            );
             """
         )
         # Database lama: tambahkan kolom fakultas bila belum ada.
@@ -128,6 +135,29 @@ def siapkan_database(db_path: str | os.PathLike | None = None) -> None:
             conn.execute(
                 "ALTER TABLE profil ADD COLUMN fakultas TEXT NOT NULL DEFAULT ''"
             )
+        # Migrasi tabel semester lama: kolom jenis (biasa / antara).
+        kolom_sem = {r[1] for r in conn.execute("PRAGMA table_info(semester)")}
+        if "jenis" not in kolom_sem:
+            conn.execute(
+                "ALTER TABLE semester ADD COLUMN jenis TEXT NOT NULL DEFAULT 'biasa'"
+            )
+        # Migrasi nilai_akhir baris lama ke tabel multi-MK.
+        try:
+            lama = conn.execute(
+                "SELECT nama_mk, sks, komponen_json FROM nilai_akhir WHERE id = 1"
+            ).fetchone()
+            if lama and (lama["nama_mk"] or lama["komponen_json"]):
+                sudah = conn.execute(
+                    "SELECT COUNT(*) FROM nilai_akhir_mk"
+                ).fetchone()[0]
+                if sudah == 0:
+                    conn.execute(
+                        "INSERT INTO nilai_akhir_mk (nama_mk, sks, "
+                        "komponen_json) VALUES (?, ?, ?)",
+                        (lama["nama_mk"], lama["sks"], lama["komponen_json"]),
+                    )
+        except Exception:
+            pass
         # Baris default (dibuat sekali bila belum ada).
         conn.execute(
             "INSERT OR IGNORE INTO profil (id, nama, prodi, target_ipk) "
@@ -204,26 +234,48 @@ def simpan_profil(nama: str, prodi: str, target_ipk: float,
                 "UPDATE profil SET fakultas = ? WHERE id = 1",
                 (str(fakultas or "").strip(),),
             )
+        if float(target_ipk or 0) > 0:
+            try:
+                conn.execute(
+                    "UPDATE pengaturan SET target_ipk = ? WHERE id = 1",
+                    (float(target_ipk),),
+                )
+            except sqlite3.OperationalError:
+                pass
 
 
 # ---------------------------------------------------------------------------
 # PENGATURAN (SKALA NILAI & AMBANG HURUF)
 # ---------------------------------------------------------------------------
 def ambil_pengaturan(db_path=None) -> dict:
-    """Mengembalikan {'skala': {...}, 'ambang': {...}}."""
+    """Mengembalikan skala, ambang, dan jumlah desimal pembulatan."""
     with koneksi(db_path) as conn:
-        row = conn.execute("SELECT skala_json, ambang_json FROM pengaturan WHERE id = 1").fetchone()
+        kolom = {r[1] for r in conn.execute("PRAGMA table_info(pengaturan)")}
+        desimal = 2
+        if "pembulatan" in kolom:
+            row = conn.execute(
+                "SELECT skala_json, ambang_json, pembulatan FROM pengaturan "
+                "WHERE id = 1").fetchone()
+            if row and row["pembulatan"] is not None:
+                desimal = int(row["pembulatan"])
+        else:
+            row = conn.execute(
+                "SELECT skala_json, ambang_json FROM pengaturan WHERE id = 1"
+            ).fetchone()
     if not row:
         return {"skala": dict(calc.SKALA_DEFAULT),
-                "ambang": dict(calc.AMBANG_DEFAULT)}
+                "ambang": dict(calc.AMBANG_DEFAULT),
+                "pembulatan": 2}
     skala = _parse_json(row["skala_json"], dict(calc.SKALA_DEFAULT))
     ambang = _parse_json(row["ambang_json"], dict(calc.AMBANG_DEFAULT))
     return {"skala": {str(k): float(v) for k, v in skala.items()},
-            "ambang": {str(k): float(v) for k, v in ambang.items()}}
+            "ambang": {str(k): float(v) for k, v in ambang.items()},
+            "pembulatan": desimal}
 
 
-def simpan_pengaturan(skala: dict, ambang: dict, db_path=None) -> None:
-    """Menyimpan skala nilai dan ambang huruf ke database."""
+def simpan_pengaturan(skala: dict, ambang: dict, db_path=None,
+                      desimal: int | None = None) -> None:
+    """Menyimpan skala nilai, ambang huruf, dan pembulatan ke database."""
     with koneksi(db_path) as conn:
         conn.execute(
             "INSERT INTO pengaturan (id, skala_json, ambang_json) VALUES (1, ?, ?) "
@@ -232,6 +284,15 @@ def simpan_pengaturan(skala: dict, ambang: dict, db_path=None) -> None:
             (json.dumps({str(k): float(v) for k, v in skala.items()}),
              json.dumps({str(k): float(v) for k, v in ambang.items()})),
         )
+        if desimal is not None:
+            kolom = {r[1] for r in conn.execute("PRAGMA table_info(pengaturan)")}
+            if "pembulatan" not in kolom:
+                conn.execute(
+                    "ALTER TABLE pengaturan ADD COLUMN pembulatan INTEGER "
+                    "NOT NULL DEFAULT 2")
+            conn.execute(
+                "UPDATE pengaturan SET pembulatan = ? WHERE id = 1",
+                (int(desimal),))
 
 
 # ---------------------------------------------------------------------------
@@ -240,21 +301,25 @@ def simpan_pengaturan(skala: dict, ambang: dict, db_path=None) -> None:
 def ambil_semester(db_path=None) -> list[dict]:
     """Semua semester, terurut dari urutan lalu id."""
     with koneksi(db_path) as conn:
-        rows = conn.execute(
-            "SELECT id, nama, urutan FROM semester ORDER BY urutan, id"
+        baris = conn.execute(
+            "SELECT id, nama, urutan, jenis FROM semester ORDER BY urutan, id"
         ).fetchall()
-    return [dict(r) for r in rows]
+    return [dict(r) for r in baris]
 
 
-def tambah_semester(nama: str, db_path=None) -> int:
+def tambah_semester(nama: str, db_path=None, jenis: str = "biasa") -> int:
     """Menambah semester baru; mengembalikan id-nya."""
     nama = str(nama or "").strip()
+    jenis = (str(jenis or "biasa").strip().lower() if jenis else "biasa")
+    if jenis not in ("biasa", "antara"):
+        jenis = "biasa"
     with koneksi(db_path) as conn:
         urutan = conn.execute(
             "SELECT COALESCE(MAX(urutan), 0) + 1 FROM semester"
         ).fetchone()[0]
         cur = conn.execute(
-            "INSERT INTO semester (nama, urutan) VALUES (?, ?)", (nama, urutan)
+            "INSERT INTO semester (nama, urutan, jenis) VALUES (?, ?, ?)",
+            (nama, urutan, jenis),
         )
         return int(cur.lastrowid)
 
@@ -325,6 +390,7 @@ def ambil_semua_data(db_path=None) -> list[dict]:
         hasil.append({
             "id": sem["id"],
             "nama": sem["nama"],
+            "jenis": sem.get("jenis", "biasa"),
             "mk": [
                 {"id": mk["id"], "nama": mk["nama"], "sks": mk["sks"],
                  "nilai": mk["nilai"]}
@@ -362,6 +428,16 @@ def ambil_nilai_akhir(db_path=None) -> dict:
     }
 
 
+def ambil_cadangan(db_path=None) -> dict:
+    """Alias ekspresi data untuk cadangan (dipakai menu Data)."""
+    return ekspor_semua(db_path)
+
+
+def impor_semua_data(data: dict, db_path=None) -> None:
+    """Alias impor data cadangan."""
+    impor_semua(data, db_path)
+
+
 def simpan_nilai_akhir(nama_mk: str, sks: float, komponen: list[dict],
                        db_path=None) -> None:
     """Menyimpan kalkulator nilai akhir (satu baris, id=1)."""
@@ -376,18 +452,108 @@ def simpan_nilai_akhir(nama_mk: str, sks: float, komponen: list[dict],
         )
 
 
+def daftar_nilai_akhir_mk(db_path=None) -> list[dict]:
+    """Semua mata kuliah pada kalkulator nilai akhir (multi-MK)."""
+    with koneksi(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, nama_mk, sks, komponen_json, dibuat FROM "
+            "nilai_akhir_mk ORDER BY id"
+        ).fetchall()
+    hasil = []
+    for r in rows:
+        hasil.append({
+            "id": r["id"],
+            "nama_mk": r["nama_mk"],
+            "sks": float(r["sks"] or 0),
+            "komponen": _parse_json(r["komponen_json"], []),
+            "dibuat": r["dibuat"],
+        })
+    return hasil
+
+
+def tambah_nilai_akhir_mk(nama_mk: str, sks: float, komponen: list[dict],
+                          db_path=None) -> int:
+    """Menambah satu mata kuliah pada kalkulator nilai akhir."""
+    from datetime import datetime, timezone
+    with koneksi(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO nilai_akhir_mk (nama_mk, sks, komponen_json, dibuat)"
+            " VALUES (?, ?, ?, ?)",
+            (str(nama_mk or "").strip(), float(sks or 0),
+             json.dumps(komponen or []),
+             datetime.now(timezone.utc).isoformat()),
+        )
+        return int(cur.lastrowid)
+
+
+def perbarui_nilai_akhir_mk(mk_id: int, nama_mk: str | None = None,
+                            sks: float | None = None,
+                            komponen: list[dict] | None = None,
+                            db_path=None) -> None:
+    """Mengubah sebagian kolom mata kuliah nilai akhir."""
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT nama_mk, sks, komponen_json FROM nilai_akhir_mk "
+            "WHERE id = ?", (int(mk_id),)
+        ).fetchone()
+        if not row:
+            return
+        nama_baru = row["nama_mk"] if nama_mk is None else str(nama_mk).strip()
+        sks_baru = float(row["sks"] or 0) if sks is None else float(sks or 0)
+        komp_baru = (row["komponen_json"] if komponen is None
+                     else json.dumps(komponen))
+        conn.execute(
+            "UPDATE nilai_akhir_mk SET nama_mk = ?, sks = ?, "
+            "komponen_json = ? WHERE id = ?",
+            (nama_baru, sks_baru, komp_baru, int(mk_id)),
+        )
+
+
+def hapus_nilai_akhir_mk(mk_id: int, db_path=None) -> None:
+    with koneksi(db_path) as conn:
+        conn.execute("DELETE FROM nilai_akhir_mk WHERE id = ?", (int(mk_id),))
+
+
 # ---------------------------------------------------------------------------
 # EKSPOR / IMPOR SEMUA DATA (maskot JSON untuk menu Data)
 # ---------------------------------------------------------------------------
 def ekspor_semua(db_path=None) -> dict:
     """Mengambil seluruh data untuk diunduh sebagai JSON."""
+    with koneksi(db_path) as conn:
+        tabel = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+    def _aman(nama, fn, default):
+        if nama in tabel:
+            try:
+                return fn(db_path)
+            except Exception:
+                return default
+        return default
     return {
         "aplikasi": "MyGPA",
-        "versi": 1,
+        "versi": 2,
         "profil": ambil_profil(db_path),
         "pengaturan": ambil_pengaturan(db_path),
+        "target": _aman("pengaturan", lambda p: ambil_target(p),
+                        {"target_ip": None, "target_ipk": None,
+                         "target_predikat": "", "target_semester": None}),
+        "syarat_lulus": _aman("pengaturan", lambda p: ambil_syarat_lulus(p),
+                              dict(SYARAT_LULUS_DEFAULT)),
         "semester": ambil_semua_data(db_path),
         "nilai_akhir": ambil_nilai_akhir(db_path),
+        "nilai_akhir_mk": _aman("nilai_akhir_mk", lambda p: daftar_nilai_akhir_mk(p), []),
+        "rencana": _aman("rencana_semester", lambda p: ambil_rencana(p), []),
+        "checklist": _aman("checklist_kualitatif", lambda p: ambil_checklist(p), []),
+        "tugas_akhir": _aman("tugas_akhir", lambda p: ambil_tugas_akhir(p),
+                             {"jalur": "Skripsi", "jenis_luaran": "",
+                              "similarity": None, "nilai_ta": "",
+                              "status_validasi": "Belum"}),
+        "batas_sks": _aman("batas_sks", lambda p: ambil_batas_beban(p),
+                           {"batas_maks": 24, "batas_normal": 20}),
+        "studi": _aman("pengaturan_studi", lambda p: ambil_setelan_studi(p),
+                       {"target_sks": None, "mode_tampilan": "Ringkas",
+                        "tampil_metrik": True, "tampil_catatan": True,
+                        "tampil_progres": True, "tampil_tren": True}),
     }
 
 
@@ -419,6 +585,11 @@ def impor_semua(data: dict, db_path=None) -> None:
     if not isinstance(na, dict):
         raise ValueError("Bagian nilai_akhir pada data tidak valid.")
 
+    def _ada_tabel(conn, nama):
+        return conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            (nama,)).fetchone() is not None
+
     with koneksi(db_path) as conn:
         # Ganti isi tabel satu per satu dalam satu transaksi.
         conn.execute("DELETE FROM mata_kuliah")
@@ -427,10 +598,16 @@ def impor_semua(data: dict, db_path=None) -> None:
             if not isinstance(sem, dict):
                 raise ValueError("Data semester tidak valid.")
             nama_sem = str(sem.get("nama", f"Semester {urutan}") or f"Semester {urutan}")
-            cur = conn.execute(
-                "INSERT INTO semester (nama, urutan) VALUES (?, ?)",
-                (nama_sem, urutan),
-            )
+            kolom_sem = {r[1] for r in conn.execute("PRAGMA table_info(semester)")}
+            jenis_sem = str(sem.get("jenis", "biasa") or "biasa")
+            if "jenis" in kolom_sem:
+                cur = conn.execute(
+                    "INSERT INTO semester (nama, urutan, jenis) VALUES (?, ?, ?)",
+                    (nama_sem, urutan, jenis_sem))
+            else:
+                cur = conn.execute(
+                    "INSERT INTO semester (nama, urutan) VALUES (?, ?)",
+                    (nama_sem, urutan))
             sem_id = cur.lastrowid
             for mk in sem.get("mk", []) or []:
                 if not isinstance(mk, dict):
@@ -486,17 +663,125 @@ def impor_semua(data: dict, db_path=None) -> None:
             (str(na.get("nama_mk", "") or "").strip(),
              float(na.get("sks", 0) or 0), json.dumps(komponen)),
         )
+        # Bagian-bagian tambahan (opsional; aman untuk berkas versi lama).
+        nammk = data.get("nilai_akhir_mk")
+        if isinstance(nammk, list) and _ada_tabel(conn, "nilai_akhir_mk"):
+            conn.execute("DELETE FROM nilai_akhir_mk")
+            for item in nammk:
+                if not isinstance(item, dict):
+                    continue
+                conn.execute(
+                    "INSERT INTO nilai_akhir_mk (nama_mk, sks, komponen_json,"
+                    " dibuat) VALUES (?, ?, ?, ?)",
+                    (str(item.get("nama_mk", "") or "").strip(),
+                     float(item.get("sks", 0) or 0),
+                     json.dumps(item.get("komponen") or []),
+                     str(item.get("dibuat", "") or "")),
+                )
+        target = data.get("target")
+        kolom_peng = {r[1] for r in conn.execute("PRAGMA table_info(pengaturan)")}
+        if isinstance(target, dict) and "target_ip" in kolom_peng:
+            conn.execute(
+                "UPDATE pengaturan SET target_ip = ?, target_ipk = ?, "
+                "target_predikat = ?, target_semester = ? WHERE id = 1",
+                (target.get("target_ip"), target.get("target_ipk"),
+                 str(target.get("target_predikat", "") or ""),
+                 target.get("target_semester")),
+            )
+        syarat = data.get("syarat_lulus")
+        if isinstance(syarat, dict):
+            bagian, nilai = [], []
+            for k in SYARAT_LULUS_DEFAULT:
+                if k in syarat and syarat[k] is not None and k in kolom_peng:
+                    bagian.append(f"{k} = ?")
+                    nilai.append(int(syarat[k]) if k == "cumlaude_semester_maks"
+                                 else float(syarat[k]))
+            if bagian:
+                conn.execute(
+                    f"UPDATE pengaturan SET {', '.join(bagian)} WHERE id = 1",
+                    nilai)
+        rencana = data.get("rencana")
+        if isinstance(rencana, list) and _ada_tabel(conn, "rencana_semester"):
+            conn.execute("DELETE FROM rencana_semester")
+            for item in rencana:
+                if not isinstance(item, dict):
+                    continue
+                conn.execute(
+                    "INSERT INTO rencana_semester (nama_mk, sks, target_nilai)"
+                    " VALUES (?, ?, ?)",
+                    (str(item.get("nama") or item.get("nama_mk") or "").strip(),
+                     float(item.get("sks", 0) or 0),
+                     str(item.get("target_nilai", "-") or "-").strip().upper()),
+                )
+        checklist = data.get("checklist")
+        if isinstance(checklist, list) and _ada_tabel(conn, "checklist_kualitatif"):
+            conn.execute("DELETE FROM checklist_kualitatif")
+            for item in checklist:
+                if not isinstance(item, dict):
+                    continue
+                conn.execute(
+                    "INSERT OR REPLACE INTO checklist_kualitatif "
+                    "(kode, status, keterangan) VALUES (?, ?, ?)",
+                    (str(item.get("kode", "") or ""),
+                     str(item.get("status", "Belum") or "Belum"),
+                     str(item.get("keterangan", "") or "")),
+                )
+        tugas = data.get("tugas_akhir")
+        if isinstance(tugas, dict) and _ada_tabel(conn, "tugas_akhir"):
+            conn.execute(
+                "UPDATE tugas_akhir SET jalur = ?, jenis_luaran = ?, "
+                "similarity = ?, nilai_ta = ?, status_validasi = ? WHERE id = 1",
+                (str(tugas.get("jalur", "Skripsi") or "Skripsi"),
+                 str(tugas.get("jenis_luaran", "") or ""),
+                 tugas.get("similarity"),
+                 str(tugas.get("nilai_ta", "") or ""),
+                 str(tugas.get("status_validasi", "Belum") or "Belum")),
+            )
+        batas = data.get("batas_sks")
+        if isinstance(batas, dict) and _ada_tabel(conn, "batas_sks"):
+            conn.execute(
+                "INSERT INTO batas_sks (id, batas_maks, batas_normal) "
+                "VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+                "batas_maks = excluded.batas_maks, "
+                "batas_normal = excluded.batas_normal",
+                (float(batas.get("batas_maks", 40) or 40),
+                 float(batas.get("batas_normal", 24) or 24)),
+            )
+        studi = data.get("studi")
+        if isinstance(studi, dict) and _ada_tabel(conn, "pengaturan_studi"):
+            conn.execute(
+                "UPDATE pengaturan_studi SET target_sks = ?, mode_tampilan = ?,"
+                " tampil_metrik = ?, tampil_catatan = ?, tampil_progres = ?,"
+                " tampil_tren = ? WHERE id = 1",
+                (studi.get("target_sks") or None,
+                 str(studi.get("mode_tampilan", "Ringkas") or "Ringkas"),
+                 int(bool(studi.get("tampil_metrik", True))),
+                 int(bool(studi.get("tampil_penuh", True))),
+                 int(bool(studi.get("tampil_progres", True))),
+                 int(bool(studi.get("tampil_tren", True)))),
+            )
 
 
 def reset_semua(db_path=None) -> None:
     """Mengembalikan database ke kondisi awal (kosong dengan Semester 1)."""
     with koneksi(db_path) as conn:
-        conn.execute("DELETE FROM mata_kuliah")
-        conn.execute("DELETE FROM semester")
-        conn.execute("DELETE FROM nilai_akhir")
-        conn.execute("DELETE FROM profil")
-        conn.execute("DELETE FROM pengaturan")
+        for tabel in (
+            "mata_kuliah", "semester", "nilai_akhir", "nilai_akhir_mk",
+            "profil", "pengaturan", "pengaturan_studi", "rencana_semester",
+            "batas_sks", "checklist_kualitatif", "tugas_akhir",
+        ):
+            try:
+                conn.execute(f"DELETE FROM {tabel}")
+            except sqlite3.OperationalError:
+                pass  # tabel belum ada pada database lama
     siapkan_database(db_path)
+    for fn in (siapkan_tabel_studi, siapkan_tabel_rencana, siapkan_tabel_batas_sks,
+               siapkan_kolom_target, siapkan_kolom_syarat_lulus,
+               siapkan_tabel_checklist, siapkan_tabel_tugas_akhir):
+        try:
+            fn(db_path)
+        except Exception:
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -764,7 +1049,12 @@ def ambil_target(db_path=None) -> dict:
 def simpan_target(target_ip: float | None, target_ipk: float | None,
                   target_predikat: str, target_semester: int | None,
                   db_path=None) -> None:
-    """Menyimpan target pengguna ke tabel pengaturan yang sudah ada."""
+    """Menyimpan target pengguna ke tabel pengaturan yang sudah ada.
+
+    Bila target_ipk diisi, nilai itu juga disimpan ke profil.target_ipk agar
+    seluruh halaman (Dashboard, IPK Kumulatif, Profil, kelas) membaca angka
+    yang sama. Satu sumber target IPK.
+    """
     with koneksi(db_path) as conn:
         conn.execute(
             "UPDATE pengaturan SET target_ip = ?, target_ipk = ?, "
@@ -772,6 +1062,11 @@ def simpan_target(target_ip: float | None, target_ipk: float | None,
             (target_ip, target_ipk, str(target_predikat or ""),
              target_semester),
         )
+        if target_ipk is not None:
+            conn.execute(
+                "UPDATE profil SET target_ipk = ? WHERE id = 1",
+                (float(target_ipk),),
+            )
 
 
 def simpan_syarat_predikat(syarat: list[dict], db_path=None) -> None:
@@ -911,6 +1206,31 @@ def ambil_checklist(db_path=None) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def ambil_checklist_nilai(db_path=None) -> dict:
+    """Peta kode -> nilai (angka) yang tersimpan di checklist."""
+    hasil = {}
+    for c in ambil_checklist(db_path):
+        hasil[c["kode"]] = _nilai_checklist(c.get("keterangan"))
+    return hasil
+
+
+def _nilai_checklist(keterangan: str) -> dict:
+    """Membaca nilai angka yang disimpan dalam keterangan (bila ada)."""
+    teks = str(keterangan or "").strip()
+    if teks.startswith("{"):
+        return _parse_json(teks, {})
+    # Format lama: "poin=10; ambang=100" / "skor=500; min=500"
+    hasil = {}
+    for bagian in teks.split(";"):
+        if "=" in bagian:
+            k, v = bagian.split("=", 1)
+            try:
+                hasil[k.strip()] = float(v.strip())
+            except ValueError:
+                pass
+    return hasil
+
+
 def simpan_checklist(kode: str, status: str, keterangan: str = "",
                      db_path=None) -> None:
     """Menyimpan satu item checklist (kode unik)."""
@@ -921,6 +1241,14 @@ def simpan_checklist(kode: str, status: str, keterangan: str = "",
             "status = excluded.status, keterangan = excluded.keterangan",
             (str(kode), str(status or "Belum"), str(keterangan or "")),
         )
+
+
+def simpan_checklist_nilai(kode: str, status: str, nilai: dict,
+                           db_path=None) -> None:
+    """Menyimpan checklist beserta angka (tanpa user harus mengetik ulang)."""
+    import json as _json
+    simpan_checklist(kode, status,
+                     _json.dumps(nilai or {}, ensure_ascii=False), db_path)
 
 
 def siapkan_tabel_tugas_akhir(db_path=None) -> None:
@@ -988,7 +1316,7 @@ def simpan_tugas_akhir(jalur: str, jenis_luaran: str, similarity: float | None,
 # tamu dipindahkan ke akun mahasiswa.
 TABEL_DATA_AKADEMIK = (
     "profil", "pengaturan", "semester", "mata_kuliah", "nilai_akhir",
-    "pengaturan_studi", "rencana_semester", "batas_sks",
+    "nilai_akhir_mk", "pengaturan_studi", "rencana_semester", "batas_sks",
     "checklist_kualitatif", "tugas_akhir",
 )
 
@@ -1101,6 +1429,42 @@ def salin_data_akademik(sumber, tujuan) -> None:
 # Tabel: kelas, keanggotaan, jejak_akses, ambang_peringatan. Semua disimpan
 # di database utama (db.path_utama()) karena dipakai lintas akun mahasiswa
 # dan dosen. Tabel lama tidak diubah.
+def _siapkan_kolom_kelas_jika_perlu(db_path=None) -> None:
+    """Pastikan kolom baru tabel kelas ada (untuk database lama)."""
+    try:
+        with koneksi(db_path) as conn:
+            tabel = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='kelas'"
+            ).fetchone()
+            kolom = {r[1] for r in conn.execute("PRAGMA table_info(kelas)")}
+            if not tabel:
+                return
+            if "selesai" not in kolom:
+                conn.execute(
+                    "ALTER TABLE kelas ADD COLUMN selesai INTEGER NOT NULL "
+                    "DEFAULT 0")
+            if "batas_daftar" not in kolom:
+                conn.execute(
+                    "ALTER TABLE kelas ADD COLUMN batas_daftar TEXT NOT NULL "
+                    "DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
+
+
+def siapkan_kolom_kelas_baru(db_path=None) -> None:
+    """Menambah kolom selesai/batas pada tabel kelas yang sudah ada."""
+    with koneksi(db_path) as conn:
+        kolom = {r[1] for r in conn.execute("PRAGMA table_info(kelas)")}
+        if kolom and "selesai" not in kolom:
+            conn.execute(
+                "ALTER TABLE kelas ADD COLUMN selesai INTEGER NOT NULL DEFAULT 0"
+            )
+        if kolom and "batas_daftar" not in kolom:
+            conn.execute(
+                "ALTER TABLE kelas ADD COLUMN batas_daftar TEXT NOT NULL DEFAULT ''"
+            )
+
+
 def siapkan_tabel_kelas(db_path=None) -> None:
     """Membuat tabel kelas, keanggotaan, jejak_akses, ambang_peringatan."""
     with koneksi(db_path) as conn:
@@ -1113,7 +1477,9 @@ def siapkan_tabel_kelas(db_path=None) -> None:
                 tahun_ajaran TEXT NOT NULL DEFAULT '',
                 kode         TEXT NOT NULL UNIQUE,
                 terbuka      INTEGER NOT NULL DEFAULT 1,
-                dibuat       TEXT NOT NULL DEFAULT ''
+                dibuat       TEXT NOT NULL DEFAULT '',
+                selesai      INTEGER NOT NULL DEFAULT 0,
+                batas_daftar TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS keanggotaan (
                 kelas_id    INTEGER NOT NULL
@@ -1197,6 +1563,31 @@ def siapkan_tabel_kelas(db_path=None) -> None:
         )
 
 
+
+
+# ---------------------------------------------------------------------------
+# TAMBAHAN REVISI: PENGELOLAAN KELAS & RENCANA & CATATAN NILAI
+# ---------------------------------------------------------------------------
+def arsipkan_kelas(kelas_id: int, dosen: str, db_path=None) -> bool:
+    """Menandai kelas selesai (hapus dari daftar aktif) hanya milik dosen."""
+    lama = ambil_kelas(kelas_id, db_path)
+    if not lama or lama["dosen"] != str(dosen or "").strip().lower():
+        return False
+    with koneksi(db_path) as conn:
+        conn.execute(
+            "UPDATE kelas SET selesai = 1 WHERE id = ? AND dosen = ?",
+            (int(kelas_id), str(dosen or "").strip().lower()),
+        )
+    return True
+
+
+def ubah_kelas(kelas_id: int, dosen: str, nama: str | None = None,
+               tahun_ajaran: str | None = None, db_path=None) -> bool:
+    """Mengubah nama/tahun kelas (pembungkus eksplisit dari perbarui_kelas)."""
+    return perbarui_kelas(kelas_id, dosen, nama=nama, tahun_ajaran=tahun_ajaran,
+                          db_path=db_path)
+
+
 def buat_kelas(dosen: str, nama: str, tahun_ajaran: str, kode: str,
                db_path=None) -> int:
     """Membuat kelas baru; mengembalikan id kelas."""
@@ -1214,32 +1605,39 @@ def buat_kelas(dosen: str, nama: str, tahun_ajaran: str, kode: str,
 
 
 def ambil_kelas(kelas_id: int, db_path=None) -> dict | None:
+    _siapkan_kolom_kelas_jika_perlu(db_path)
     with koneksi(db_path) as conn:
         row = conn.execute(
-            "SELECT id, dosen, nama, tahun_ajaran, kode, terbuka, dibuat "
-            "FROM kelas WHERE id = ?", (int(kelas_id),),
+            "SELECT id, dosen, nama, tahun_ajaran, kode, terbuka, dibuat, "
+            "selesai, batas_daftar FROM kelas WHERE id = ?", (int(kelas_id),),
         ).fetchone()
     return dict(row) if row else None
 
 
 def ambil_kelas_kode(kode: str, db_path=None) -> dict | None:
+    _siapkan_kolom_kelas_jika_perlu(db_path)
     with koneksi(db_path) as conn:
         row = conn.execute(
-            "SELECT id, dosen, nama, tahun_ajaran, kode, terbuka, dibuat "
-            "FROM kelas WHERE UPPER(kode) = UPPER(?)",
+            "SELECT id, dosen, nama, tahun_ajaran, kode, terbuka, dibuat, "
+            "selesai, batas_daftar FROM kelas WHERE UPPER(kode) = UPPER(?)",
             (str(kode or "").strip(),),
         ).fetchone()
     return dict(row) if row else None
 
 
-def daftar_kelas_dosen(dosen: str, db_path=None) -> list[dict]:
+def daftar_kelas_dosen(dosen: str, db_path=None,
+                       sertakan_arsip: bool = True) -> list[dict]:
+    _siapkan_kolom_kelas_jika_perlu(db_path)
     with koneksi(db_path) as conn:
         rows = conn.execute(
-            "SELECT id, dosen, nama, tahun_ajaran, kode, terbuka, dibuat "
-            "FROM kelas WHERE dosen = ? ORDER BY id",
+            "SELECT id, dosen, nama, tahun_ajaran, kode, terbuka, dibuat, "
+            "selesai, batas_daftar FROM kelas WHERE dosen = ? ORDER BY id",
             (str(dosen or "").strip().lower(),),
         ).fetchall()
-    return [dict(r) for r in rows]
+    daftar = [dict(r) for r in rows]
+    if not sertakan_arsip:
+        daftar = [r for r in daftar if not r.get("selesai")]
+    return daftar
 
 
 def perbarui_kelas(kelas_id: int, dosen: str, nama: str | None = None,
