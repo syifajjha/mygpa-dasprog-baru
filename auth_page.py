@@ -46,8 +46,8 @@ AKSEN_PERAN = {
         "muda": "#ccfbf1",
         "ring": "rgba(13, 148, 136, 0.22)",
         "ikon": "🧑‍🏫",
-        "judul": "Akun Dosen",
-        "penjelasan": "Masuk dengan username dan kode undangan dosen.",
+        "judul": "Akun Dosen Wali",
+        "penjelasan": "Masuk dengan username dan kode undangan dosen wali.",
     },
 }
 
@@ -57,6 +57,10 @@ CATATAN_AKUN = (
 CATATAN_PRIVASI = (
     "Data nilai di akunmu adalah milikmu dan tidak otomatis dibagikan "
     "ke dosen. Kamu yang memutuskan kapan membagikannya."
+)
+PENJELASAN_AKUN_DOSEN_WALI = (
+    "Akun ini untuk dosen wali yang ingin memantau mahasiswa bimbingan. "
+    "Mahasiswa tidak perlu mendaftar sebagai dosen."
 )
 PERINGATAN_KODE = "Simpan kode ini. Hanya tampil sekali."
 
@@ -829,6 +833,21 @@ def _pasang_identitas(peran: str, banner_uri: str,
                 '<div class="auth-bg-overlay"></div>', unsafe_allow_html=True)
 
 
+def _format_peran(p) -> str:
+    """Label tampilan peran; menerima nilai internal maupun label."""
+    teks = str(p)
+    if teks.startswith("🎓") or teks.startswith("🧑"):
+        return teks
+    baku = auth.normalisasi_peran(teks)
+    if baku is None and teks in AKSEN_PERAN:
+        baku = teks
+    if baku is None and teks.strip().lower() in ("dosen wali",):
+        baku = PERAN_DOSEN
+    if baku in AKSEN_PERAN:
+        return f"{AKSEN_PERAN[baku]['ikon']} {auth.label_peran(baku)}"
+    return teks
+
+
 def _pemilih_peran() -> None:
     with st.container(key="auth_role_switch"):
         st.segmented_control(
@@ -838,7 +857,7 @@ def _pemilih_peran() -> None:
             default=PERAN_MAHASISWA,
             width="stretch",
             label_visibility="collapsed",
-            format_func=lambda p: f"{AKSEN_PERAN[p]['ikon']} {p}",
+            format_func=_format_peran,
         )
 
 
@@ -879,11 +898,28 @@ def _tab_masuk(peran: str) -> None:
         elif not sandi:
             st.error("Password belum diisi.")
         else:
-            hasil = auth.verifikasi_login(peran, id_masuk, sandi)
-            if hasil["ok"]:
-                _masuk_sebagai(hasil["akun"])
+            catatan_percobaan = st.session_state.setdefault(
+                auth.KUNCI_PERCOBAAN_BELUM_TERDAFTAR, {})
+            sisa_jeda = auth.sisa_jeda_belum_terdaftar(
+                catatan_percobaan, peran, id_masuk)
+            if sisa_jeda > 0:
+                st.error(auth.pesan_jeda_belum_terdaftar(sisa_jeda))
             else:
-                st.error(hasil["pesan"])
+                hasil = auth.verifikasi_login(peran, id_masuk, sandi)
+                if hasil["ok"]:
+                    auth.hapus_percobaan_belum_terdaftar(
+                        catatan_percobaan, peran, id_masuk)
+                    _masuk_sebagai(hasil["akun"])
+                elif hasil.get("alasan") == "akun_belum_terdaftar":
+                    hasil_catat = auth.catat_percobaan_belum_terdaftar(
+                        catatan_percobaan, peran, id_masuk)
+                    if hasil_catat.get("dijeda"):
+                        st.error(auth.pesan_jeda_belum_terdaftar(
+                            hasil_catat.get("sisa_detik", 0)))
+                    else:
+                        st.error(hasil["pesan"])
+                else:
+                    st.error(hasil["pesan"])
 
     st.markdown('<div class="auth-divider-text">atau</div>',
                 unsafe_allow_html=True)
@@ -922,13 +958,21 @@ def _tab_daftar(peran: str) -> None:
     ulangi = _input_sandi("Ulangi password", f"auth_daftar_{peran}_ulangi")
 
     kode_undangan = ""
+    pendaftaran_dosen_ok = True
     if peran == PERAN_DOSEN:
-        if not auth.pendaftaran_dosen_dibuka():
-            st.warning(auth.PESAN_DOSEN_NONAKTIF)
+        st.info(PENJELASAN_AKUN_DOSEN_WALI)
+        status_undangan = auth.status_kode_undangan_dosen()
+        if status_undangan.get("status") == "tidak_ada":
+            pendaftaran_dosen_ok = False
+            st.info(auth.PESAN_DOSEN_NONAKTIF)
+        elif status_undangan.get("status") == "galat":
+            pendaftaran_dosen_ok = False
+            st.error(auth.PESAN_KONFIGURASI_UNDANGAN_GALAT)
         else:
             kode_undangan = st.text_input(
-                "Kode undangan dosen", key="auth_daftar_undangan",
-                type="password", placeholder="Diberikan pengelola MyGPA")
+                "Kode undangan dosen wali (dari pengelola aplikasi)",
+                key="auth_daftar_undangan", type="password",
+                placeholder="Diberikan pengelola MyGPA")
 
     if peran == PERAN_MAHASISWA:
         st.markdown(
@@ -936,7 +980,9 @@ def _tab_daftar(peran: str) -> None:
             unsafe_allow_html=True)
 
     if st.button("Daftar", key="auth_tombol_daftar", type="primary",
-                 width="stretch"):
+                 width="stretch", disabled=not pendaftaran_dosen_ok):
+        if peran == PERAN_DOSEN and not pendaftaran_dosen_ok:
+            return
         galat = []
         if not str(nama or "").strip():
             galat.append("Nama lengkap belum diisi.")
@@ -949,9 +995,9 @@ def _tab_daftar(peran: str) -> None:
             galat.append(auth.PESAN_PASSWORD_LEMAH)
         if sandi != ulangi:
             galat.append("Ulangi password tidak sama.")
-        if peran == PERAN_DOSEN and auth.pendaftaran_dosen_dibuka() \
+        if peran == PERAN_DOSEN and pendaftaran_dosen_ok \
                 and not str(kode_undangan or "").strip():
-            galat.append("Kode undangan dosen belum diisi.")
+            galat.append("Kode undangan dosen wali belum diisi.")
         if galat:
             st.error(" ".join(galat))
             return
@@ -1153,7 +1199,13 @@ def _hapus_token_cookie() -> None:
 def tampilkan_halaman_masuk(banner_path: str, background_path: str) -> None:
     """Menampilkan halaman masuk/daftar/lupa password/mode tamu."""
     terapkan_cookie_tertunda()
-    peran = st.session_state.get(KUNCI_PERAN) or PERAN_MAHASISWA
+    peran_mentah = st.session_state.get(KUNCI_PERAN) or PERAN_MAHASISWA
+    peran = auth.normalisasi_peran(peran_mentah)
+    if peran is None and peran_mentah in AKSEN_PERAN:
+        peran = peran_mentah
+    if peran is None and str(peran_mentah).strip().lower() in (
+            "dosen wali", "🧑‍🏫 dosen wali"):
+        peran = PERAN_DOSEN
     if peran not in AKSEN_PERAN:
         peran = PERAN_MAHASISWA
     aksen = AKSEN_PERAN[peran]
@@ -1210,7 +1262,8 @@ def tampilkan_halaman_masuk(banner_path: str, background_path: str) -> None:
                     if mode == "lupa":
                         _form_lupa_password(peran)
                     else:
-                        tab_masuk, tab_daftar = st.tabs(["Masuk", "Daftar"])
+                        tab_masuk, tab_daftar = st.tabs(
+                            ["Masuk", "Daftar Akun"])
                         with tab_masuk:
                             _tab_masuk(peran)
                         with tab_daftar:

@@ -1485,9 +1485,14 @@ def _panel_kirim_rencana_ke_dosen(dosen_page_mod, calc_mod, db_mod,
     st.divider()
     st.subheader("Kirim ke dosen wali")
     if not kelas_aktif:
-        st.info("Kamu belum berstatus aktif di kelas bimbingan. Bergabung "
-                "dulu lewat menu **Kelas Bimbingan** supaya rencana bisa "
-                "dikirim.")
+        st.info(
+            "Fitur ini aktif setelah kamu bergabung ke kelas bimbingan. "
+            "Buka menu Kelas Bimbingan untuk memasukkan kode kelas dari "
+            "dosen wali. Saat ini kamu belum berstatus aktif di kelas mana "
+            "pun.")
+        if st.button("Buka Kelas Bimbingan", key="skn_ke_kelas_bimbingan",
+                     type="secondary"):
+            st.switch_page(HALAMAN["🏫 Kelas Bimbingan"])
         return
 
     daftar = db_mod.ambil_semua_data()
@@ -2384,12 +2389,16 @@ HALAMAN = {
     for judul, fungsi in grup
 }
 
+# Dipakai dosen_page untuk berpindah ke halaman mahasiswa (mis. tombol dari
+# keadaan kosong Meja Perwalian ke Kelas Bimbingan).
+dosen_page.HALAMAN_MAHASISWA = HALAMAN
+
 # ---------------------------------------------------------------------------
 # HALAMAN SISI DOSEN (DOSEN WALI) — aksen hijau teal
 # ---------------------------------------------------------------------------
 GRUP_MENU_DOSEN = {
     "UTAMA": [
-        ("🏠 Beranda Dosen", "beranda_dosen"),
+        ("🏠 Beranda Dosen Wali", "beranda_dosen"),
         ("📊 Ringkasan Kelas", "ringkasan_kelas"),
     ],
     "KELAS": [
@@ -2417,7 +2426,7 @@ GRUP_MENU_DOSEN = {
 }
 
 SLUG_HALAMAN_DOSEN = {
-    "🏠 Beranda Dosen": "beranda-dosen",
+    "🏠 Beranda Dosen Wali": "beranda-dosen",
     "📊 Ringkasan Kelas": "ringkasan-kelas",
     "🏫 Kelas Bimbingan": "kelas-bimbingan-dosen",
     "👥 Daftar Mahasiswa": "daftar-mahasiswa",
@@ -2510,8 +2519,8 @@ def _halaman_dosen_ekspor() -> None:
 
 HALAMAN_DOSEN = {
     "beranda_dosen": st.Page(
-        _halaman_dosen_beranda, title="🏠 Beranda Dosen",
-        url_path=SLUG_HALAMAN_DOSEN["🏠 Beranda Dosen"], default=True),
+        _halaman_dosen_beranda, title="🏠 Beranda Dosen Wali",
+        url_path=SLUG_HALAMAN_DOSEN["🏠 Beranda Dosen Wali"], default=True),
     "ringkasan_kelas": st.Page(
         _halaman_dosen_ringkasan, title="📊 Ringkasan Kelas",
         url_path=SLUG_HALAMAN_DOSEN["📊 Ringkasan Kelas"]),
@@ -2664,7 +2673,7 @@ if (_peran_aktif != auth.PERAN_DOSEN and _lintasan_url in _URL_DOSEN
         and not st.session_state.get(_kunci_redirect)):
     st.session_state[_kunci_redirect] = True
     st.session_state["flash"] = (
-        "peringatan", "Halaman dosen tidak bisa dibuka dari akun ini.")
+        "peringatan", "Halaman dosen wali tidak bisa dibuka dari akun ini.")
     st.switch_page(HALAMAN["🏠 Beranda"])
 if _peran_aktif == auth.PERAN_TAMU:
     _id_aktif = auth_page.pastikan_kode_tamu()
@@ -2679,10 +2688,13 @@ _siapkan_semua_tabel()
 
 
 def tampilkan_identitas_sidebar() -> None:
-    """Nama, peran, dan tombol Keluar di sidebar (setelah login/tamu)."""
+    """Nama, peran, dan tombol Keluar di bagian paling bawah sidebar."""
     nama = _pengguna_aktif.get("nama") or _id_aktif or "Pengguna"
-    peran = _peran_aktif or "Tamu"
+    peran = auth.label_peran(_peran_aktif or "Tamu")
     with st.sidebar:
+        st.divider()
+        if _peran_aktif == auth.PERAN_TAMU:
+            st.caption(f"Kode data tamu: `{_id_aktif}`")
         st.markdown(
             f"<div style='padding:0.55rem 0.7rem;border-radius:10px;"
             "background:rgba(255,255,255,0.16);border:1px solid "
@@ -2705,7 +2717,6 @@ if _peran_aktif == auth.PERAN_DOSEN:
     with st.container(key="dosen_shell"):
         dosen_page.pasang_gaya_dosen()
         dosen_page.pasang_css_hp()
-        tampilkan_identitas_sidebar()
         if os.path.exists(SIDEBAR_LOGO_UMS):
             st.sidebar.image(SIDEBAR_LOGO_UMS, width="stretch")
         cari_dosen = st.sidebar.text_input(
@@ -2730,6 +2741,9 @@ if _peran_aktif == auth.PERAN_DOSEN:
         if not ada_hasil_dosen:
             st.sidebar.caption("Menu tidak ditemukan.")
 
+        # Nama, peran, dan tombol Keluar di bagian paling bawah sidebar.
+        tampilkan_identitas_sidebar()
+
         # Halaman Detail tidak tampil di menu sidebar, tetapi tetap
         # didaftarkan di navigasi supaya st.switch_page bisa membukanya.
         peta_navigasi_dosen = {
@@ -2750,10 +2764,8 @@ if _peran_aktif == auth.PERAN_DOSEN:
         halaman_dosen.run()
     st.stop()
 
-# Identitas akun/tamu + tombol Keluar di sidebar.
-tampilkan_identitas_sidebar()
-if _peran_aktif == auth.PERAN_TAMU:
-    st.sidebar.caption(f"Kode data tamu: `{_id_aktif}`")
+# Identitas akun/tamu + tombol Keluar dipindahkan ke bagian paling bawah
+# sidebar (di bawah semua kelompok menu).
 
 # Logo UMS di sidebar, tepat di atas kotak "Cari menu".
 if os.path.exists(SIDEBAR_LOGO_UMS):
@@ -2779,6 +2791,9 @@ for nama_grup, daftar in GRUP_MENU.items():
             st.switch_page(halaman)
 if not ada_hasil:
     st.sidebar.caption("Menu tidak ditemukan.")
+
+# Nama, peran, dan tombol Keluar di bagian paling bawah sidebar.
+tampilkan_identitas_sidebar()
 
 # st.navigation dengan sections (Streamlit 1.69 mendukung Mapping section →
 # daftar halaman). Posisi disembunyikan karena sidebar sudah memakai tombol

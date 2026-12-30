@@ -153,7 +153,7 @@ def test_meja_perwalian_dosen_setujui_dan_revisi(siapkan):
     teks = _teks(at)
     assert "Mahasiswa Uji 1" in teks
     assert "Ringkasan kondisi akademik" in teks
-    assert "tidak dapat diubah dosen" in teks
+    assert "tidak dapat diubah dosen wali" in teks
 
     # Setujui lewat UI.
     at.text_area(key="dosen_komentar_kiriman").input("Disetujui, lanjutkan.")
@@ -333,4 +333,4 @@ def test_mahasiswa_tidak_melihat_menu_dosen(siapkan):
     assert not any("nav_dosen" in str(k) for k in kunci)
     judul = [t.value for t in at.title]
     assert "📨 Meja Perwalian" not in judul
-    assert "🏠 Beranda Dosen" not in judul
+    assert "🏠 Beranda Dosen Wali" not in judul

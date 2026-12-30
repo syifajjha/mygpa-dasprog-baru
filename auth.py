@@ -30,6 +30,7 @@ import os
 import re
 import secrets
 import sqlite3
+import time
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -65,9 +66,38 @@ _SCRYPT_DKLEN = 32
 _ALFABET_KODE = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _POLA_KODE_TAMU = re.compile(r"^[a-f0-9]{12,32}$")
 
-PESAN_LOGIN_GAGAL = "NIM/username atau password salah"
-PESAN_DOSEN_NONAKTIF = "Pendaftaran dosen belum dibuka"
-PESAN_KODE_UNDANGAN_SALAH = "Kode undangan dosen salah."
+PESAN_LOGIN_GAGAL_MAHASISWA = "NIM atau password salah"
+PESAN_LOGIN_GAGAL_DOSEN = "Username atau password salah"
+# Alias lama supaya kode/pengujian lama tetap bisa membaca konstanta.
+PESAN_LOGIN_GAGAL = PESAN_LOGIN_GAGAL_MAHASISWA
+PESAN_BELUM_TERDAFTAR_MAHASISWA = (
+    "NIM belum terdaftar. Silakan daftar dahulu di tab Daftar Akun."
+)
+PESAN_BELUM_TERDAFTAR_DOSEN = (
+    "Username belum terdaftar. Silakan daftar dahulu di tab Daftar Akun."
+)
+PESAN_AJAKAN_DAFTAR = "Belum punya akun? Daftar di tab Daftar Akun."
+PESAN_JEDA_BELUM_TERDAFTAR = (
+    "Terlalu banyak percobaan masuk. Coba lagi dalam {detik} detik."
+)
+
+MAKS_PERCOBAAN_BELUM_TERDAFTAR = 5
+JEDA_BELUM_TERDAFTAR_DETIK = 30
+
+# Pengaturan tampilan pesan akun yang belum terdaftar (satu konstanta).
+# True  : tampilkan pesan khusus "belum terdaftar" sesuai peran.
+# False : semua kegagalan kredensial memakai pesan peran + ajakan daftar.
+TAMPILKAN_PESAN_BELUM_TERDAFTAR = True
+
+PESAN_DOSEN_NONAKTIF = (
+    "Pendaftaran akun dosen wali belum diaktifkan oleh pengelola aplikasi. "
+    "Hubungi pengelola untuk mendapatkan kode undangan."
+)
+PESAN_KONFIGURASI_UNDANGAN_GALAT = (
+    "Konfigurasi kode undangan dosen wali tidak dapat dibaca karena galat "
+    "pembacaan. Hubungi pengelola aplikasi."
+)
+PESAN_KODE_UNDANGAN_SALAH = "Kode undangan salah."
 PESAN_PASSWORD_LEMAH = (
     "Password minimal 8 karakter dan harus mengandung huruf dan angka."
 )
@@ -86,12 +116,111 @@ def normalisasi_peran(peran: str) -> str | None:
     return None
 
 
+def label_peran(peran: str) -> str:
+    """Label peran untuk tampilan (Dosen internal ditampilkan Dosen Wali)."""
+    baku = normalisasi_peran(peran)
+    if baku == PERAN_DOSEN:
+        return "Dosen Wali"
+    if baku == PERAN_MAHASISWA:
+        return PERAN_MAHASISWA
+    teks = str(peran or "").strip().lower()
+    if teks in ("tamu", "guest"):
+        return PERAN_TAMU
+    return str(peran or "")
+
+
+def pesan_login_gagal(peran: str, jenis: str = "kredensial_salah") -> str:
+    """Pesan gagal masuk sesuai peran dan pengaturan konstanta.
+
+    jenis: 'kredensial_salah' | 'akun_belum_terdaftar'.
+    """
+    peran_baku = normalisasi_peran(peran)
+    if peran_baku == PERAN_DOSEN:
+        dasar = PESAN_LOGIN_GAGAL_DOSEN
+        belum = PESAN_BELUM_TERDAFTAR_DOSEN
+    else:
+        dasar = PESAN_LOGIN_GAGAL_MAHASISWA
+        belum = PESAN_BELUM_TERDAFTAR_MAHASISWA
+    if not TAMPILKAN_PESAN_BELUM_TERDAFTAR:
+        return f"{dasar} {PESAN_AJAKAN_DAFTAR}"
+    if jenis == "akun_belum_terdaftar":
+        return belum
+    return dasar
+
+
 def normalisasi_id(peran: str, id_user: str) -> str:
     """NIM huruf besar; username dosen huruf kecil."""
     teks = str(id_user or "").strip()
     if normalisasi_peran(peran) == PERAN_DOSEN:
         return teks.lower()
     return teks.upper()
+
+
+# ---------------------------------------------------------------------------
+# PEMBATASAN RINGAN PERCOBAAN KE AKUN YANG BELUM TERDAFTAR (per sesi)
+# ---------------------------------------------------------------------------
+KUNCI_PERCOBAAN_BELUM_TERDAFTAR = "auth_percobaan_belum_terdaftar"
+
+
+def kunci_percobaan_belum_terdaftar(peran: str, id_user: str) -> str:
+    peran_baku = normalisasi_peran(peran) or str(peran or "").strip()
+    return f"{peran_baku}:{normalisasi_id(peran, id_user)}"
+
+
+def sisa_jeda_belum_terdaftar(catatan: dict, peran: str, id_user: str,
+                              sekarang: float | None = None) -> int:
+    """Sisa detik jeda; 0 bila tidak sedang dijeda."""
+    if not isinstance(catatan, dict):
+        return 0
+    now = time.time() if sekarang is None else float(sekarang)
+    data = catatan.get(kunci_percobaan_belum_terdaftar(peran, id_user))
+    if not isinstance(data, dict):
+        return 0
+    sampai = float(data.get("sampai") or 0)
+    if sampai > now:
+        return int(math.ceil(sampai - now))
+    return 0
+
+
+def catat_percobaan_belum_terdaftar(catatan: dict, peran: str, id_user: str,
+                                    sekarang: float | None = None) -> dict:
+    """Mencatat satu percobaan ke akun yang belum terdaftar.
+
+    Setelah MAKS_PERCOBAAN_BELUM_TERDAFTAR percobaan beruntun dari sesi yang
+    sama, percobaan berikutnya dijeda selama JEDA_BELUM_TERDAFTAR_DETIK.
+    """
+    if not isinstance(catatan, dict):
+        catatan = {}
+    now = time.time() if sekarang is None else float(sekarang)
+    kunci = kunci_percobaan_belum_terdaftar(peran, id_user)
+    data = catatan.get(kunci) if isinstance(catatan.get(kunci), dict) else {}
+    sampai = float(data.get("sampai") or 0)
+    if sampai and sampai <= now:
+        data = {}
+    jumlah = int(data.get("jumlah") or 0) + 1
+    if jumlah >= MAKS_PERCOBAAN_BELUM_TERDAFTAR:
+        sampai_baru = now + JEDA_BELUM_TERDAFTAR_DETIK
+        catatan[kunci] = {"jumlah": jumlah, "sampai": sampai_baru}
+        # Percobaan ke-5 masih menampilkan pesan belum terdaftar; percobaan
+        # berikutnya baru dijeda oleh sisa_jeda_belum_terdaftar().
+        return {
+            "jumlah": jumlah,
+            "dijeda": False,
+            "sisa_detik": int(JEDA_BELUM_TERDAFTAR_DETIK),
+        }
+    catatan[kunci] = {"jumlah": jumlah, "sampai": 0}
+    return {"jumlah": jumlah, "dijeda": False, "sisa_detik": 0}
+
+
+def hapus_percobaan_belum_terdaftar(catatan: dict, peran: str,
+                                    id_user: str) -> None:
+    if isinstance(catatan, dict):
+        catatan.pop(kunci_percobaan_belum_terdaftar(peran, id_user), None)
+
+
+def pesan_jeda_belum_terdaftar(sisa_detik: int) -> str:
+    detik = max(1, int(sisa_detik))
+    return PESAN_JEDA_BELUM_TERDAFTAR.format(detik=detik)
 
 
 def validasi_nim(nim: str) -> dict:
@@ -237,33 +366,88 @@ def periksa_kode_pemulihan(kode: str, hash_tersimpan: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# KODE UNDANGAN DOSEN (tanpa nilai bawaan di kode program)
+# KODE UNDANGAN DOSEN WALI (tanpa nilai bawaan di kode program)
 # ---------------------------------------------------------------------------
-def _secret_streamlit(nama: str) -> str:
-    """Membaca satu nilai dari st.secrets ('' bila tidak ada)."""
+KUNCI_UNDANGAN_DOSEN = "KODE_UNDANGAN_DOSEN"
+
+
+def _status_secret_streamlit(nama: str) -> dict:
+    """Membaca satu nilai dari st.secrets dengan status yang jelas.
+
+    Mengembalikan dict status:
+      'ok'       -> kunci ada dan berisi
+      'tidak_ada'-> berkas secrets tidak ada atau kuncinya tidak ada
+      'galat'    -> terjadi galat pembacaan lain (mis. berkas rusak)
+    Nilai rahasia hanya diletakkan di field 'nilai' untuk dipakai internal
+    dan tidak pernah dicetak/dicatat.
+    """
     try:
         import streamlit as st
+    except Exception as exc:  # pragma: no cover - bergantung lingkungan
+        return {"status": "galat", "nilai": "",
+                "galat": type(exc).__name__}
 
-        try:
-            nilai = st.secrets[nama]
-        except Exception:
-            return ""
-        return str(nilai).strip() if nilai is not None else ""
-    except Exception:
-        return ""
+    try:
+        secrets_obj = st.secrets
+    except Exception as exc:
+        return {"status": "galat", "nilai": "",
+                "galat": type(exc).__name__}
+
+    try:
+        mentah = secrets_obj[nama]
+    except KeyError:
+        return {"status": "tidak_ada", "nilai": ""}
+    except Exception as exc:
+        error_id = str(getattr(exc, "error_id", "") or "")
+        # StreamlitSecretNotFoundError turunan FileNotFoundError. Hanya
+        # kondisi berkas/kunci tidak ada yang dianggap 'tidak_ada'.
+        if error_id in ("no-secrets-found", "missing-key", "key-not-found"):
+            return {"status": "tidak_ada", "nilai": ""}
+        if isinstance(exc, FileNotFoundError) and not error_id:
+            return {"status": "tidak_ada", "nilai": ""}
+        return {"status": "galat", "nilai": "",
+                "galat": type(exc).__name__}
+
+    if mentah is None:
+        return {"status": "tidak_ada", "nilai": ""}
+    nilai = str(mentah).strip()
+    if not nilai:
+        return {"status": "tidak_ada", "nilai": ""}
+    return {"status": "ok", "nilai": nilai}
+
+
+def _secret_streamlit(nama: str) -> str:
+    """Membaca satu nilai dari st.secrets ('' bila tidak ada/galat)."""
+    return _status_secret_streamlit(nama).get("nilai", "")
+
+
+def status_kode_undangan_dosen() -> dict:
+    """Status KODE_UNDANGAN_DOSEN dari st.secrets atau environment variable.
+
+    Mengembalikan dict dengan 'status' ('ok'|'tidak_ada'|'galat') dan
+    'nilai' (hanya untuk internal). Nilai kode tidak pernah dicetak.
+    """
+    hasil_secret = _status_secret_streamlit(KUNCI_UNDANGAN_DOSEN)
+    if hasil_secret.get("status") == "ok" and hasil_secret.get("nilai"):
+        return {"status": "ok", "nilai": hasil_secret["nilai"]}
+
+    nilai_env = str(os.environ.get(KUNCI_UNDANGAN_DOSEN) or "").strip()
+    if nilai_env:
+        return {"status": "ok", "nilai": nilai_env}
+
+    if hasil_secret.get("status") == "galat":
+        return {"status": "galat", "nilai": ""}
+    return {"status": "tidak_ada", "nilai": ""}
 
 
 def kode_undangan_dosen() -> str:
     """Membaca KODE_UNDANGAN_DOSEN dari st.secrets atau environment variable."""
-    nilai_secret = _secret_streamlit("KODE_UNDANGAN_DOSEN")
-    if nilai_secret:
-        return nilai_secret
-    return str(os.environ.get("KODE_UNDANGAN_DOSEN") or "").strip()
+    return str(status_kode_undangan_dosen().get("nilai") or "")
 
 
 def pendaftaran_dosen_dibuka() -> bool:
-    """True bila kode undangan dosen sudah dikonfigurasi."""
-    return bool(kode_undangan_dosen())
+    """True bila kode undangan dosen wali sudah dikonfigurasi dengan benar."""
+    return status_kode_undangan_dosen().get("status") == "ok"
 
 
 # ---------------------------------------------------------------------------
@@ -576,10 +760,14 @@ def buat_akun(peran: str, id_user: str, nama: str, password: str,
         if not cek["valid"]:
             return {"ok": False, "alasan": "username_tidak_valid",
                     "pesan": cek["pesan"] or "Username belum diisi."}
-        kode_benar = kode_undangan_dosen()
-        if not kode_benar:
+        status_undangan = status_kode_undangan_dosen()
+        if status_undangan.get("status") == "tidak_ada":
             return {"ok": False, "alasan": "dosen_nonaktif",
                     "pesan": PESAN_DOSEN_NONAKTIF}
+        if status_undangan.get("status") == "galat":
+            return {"ok": False, "alasan": "konfigurasi_galat",
+                    "pesan": PESAN_KONFIGURASI_UNDANGAN_GALAT}
+        kode_benar = str(status_undangan.get("nilai") or "")
         kode_masuk = str(kode_undangan or "").strip()
         if not kode_masuk or not hmac.compare_digest(kode_masuk, kode_benar):
             return {"ok": False, "alasan": "kode_undangan_salah",
@@ -630,8 +818,9 @@ def verifikasi_login(peran: str, id_user: str, password: str,
     simpanan = _store(store)
     akun = simpanan.ambil_akun(peran_baku, id_bersih) if id_bersih else None
     if not akun:
-        return {"ok": False, "alasan": "kredensial_salah",
-                "pesan": PESAN_LOGIN_GAGAL}
+        return {"ok": False, "alasan": "akun_belum_terdaftar",
+                "pesan": pesan_login_gagal(
+                    peran_baku, "akun_belum_terdaftar")}
 
     sekarang_utc = _utcnow(sekarang)
     terkunci_sampai = _parse_waktu(akun.get("terkunci_sampai"))
@@ -662,7 +851,7 @@ def verifikasi_login(peran: str, id_user: str, password: str,
 
     simpanan.perbarui_gagal(peran_baku, id_bersih, gagal, None)
     return {"ok": False, "alasan": "kredensial_salah",
-            "pesan": PESAN_LOGIN_GAGAL}
+            "pesan": pesan_login_gagal(peran_baku, "kredensial_salah")}
 
 
 def reset_password(peran: str, id_user: str, kode_pemulihan: str,

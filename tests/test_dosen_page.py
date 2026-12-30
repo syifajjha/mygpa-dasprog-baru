@@ -140,7 +140,7 @@ def _masuk_dosen(siapkan, dosen="dosen.fki"):
 def test_beranda_dosen_kartu_perhatian_dan_navigasi(siapkan):
     at = _masuk_dosen(siapkan)
     assert not at.exception
-    assert [t.value for t in at.title] == ["🏠 Beranda Dosen"]
+    assert [t.value for t in at.title] == ["🏠 Beranda Dosen Wali"]
 
     # Sidebar dosen bergrup: UTAMA, KELAS, PANTAU, LAINNYA.
     label_sidebar = "\n".join(str(m.value) for m in at.sidebar.markdown)
@@ -481,7 +481,7 @@ def test_mahasiswa_menu_kelas_bimbingan_persetujuan_dan_keluar(tmp_path):
     anggota = db.ambil_keanggotaan(kelas_id, "L300260001")
     assert anggota["status"] == "menunggu"
     teks = _teks(at)
-    assert "Menunggu persetujuan dosen" in teks
+    assert "Menunggu persetujuan dosen wali" in teks
     assert "Dosen FKI" in teks
 
     # Dosen menyetujui -> mahasiswa melihat status aktif & tombol keluar.

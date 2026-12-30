@@ -375,7 +375,7 @@ def test_mahasiswa_dan_tamu_cek_url_halaman_dosen(siapkan):
               url="http://localhost:8501/jalur-lulus")
     assert not at.exception
     assert [t.value for t in at.title] == ["MyGPA"]
-    assert "Halaman dosen tidak bisa dibuka" in _teks(at)
+    assert "Halaman dosen wali tidak bisa dibuka" in _teks(at)
     assert not any("nav_dosen" in str(b.key) for b in at.sidebar.button)
 
     at2 = _app(siapkan["db_path"], url="http://localhost:8501/ekspor-dosen")

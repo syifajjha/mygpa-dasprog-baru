@@ -34,6 +34,7 @@ CATATAN_RESMI = kelas.CATATAN_DATA_BUKAN_RESMI
 # Diisi oleh app.py dengan objek st.Page supaya switch_page memakai halaman
 # yang sama dengan navigasi dosen.
 HALAMAN_DOSEN: dict = {}
+HALAMAN_MAHASISWA: dict = {}
 
 KUNCI_DETAIL_NIM = "dosen_detail_nim"
 KUNCI_DETAIL_KELAS = "dosen_detail_kelas"
@@ -264,7 +265,7 @@ def _buka_detail(dosen: str, nim: str, kelas_id: int | None,
 
 
 def _tombol_kembali() -> None:
-    if st.button("← Beranda Dosen", key="dosen_kembali_beranda"):
+    if st.button("← Beranda Dosen Wali", key="dosen_kembali_beranda"):
         _ke_halaman("beranda_dosen")
 
 
@@ -309,6 +310,11 @@ def hal_kelas_bimbingan(nim: str) -> None:
     st.caption("Bergabung dengan kelas dosen wali dengan kode kelas. Kamu "
                "yang memutuskan data apa yang dibagikan, dan bisa keluar "
                "kapan saja.")
+    st.info(
+        "Kelas Bimbingan adalah fitur OPSIONAL untuk terhubung dengan "
+        "dosen wali. Dosen wali hanya bisa melihat datamu setelah kamu "
+        "menyetujui permintaan bergabung. Fitur ini tidak terhubung ke "
+        "data resmi BAAK atau fakultas.")
 
     # ---------------- Kode kelas + layar persetujuan ----------------
     st.subheader("Gabung dengan kode kelas")
@@ -360,7 +366,7 @@ def hal_kelas_bimbingan(nim: str) -> None:
     for item in daftar:
         status = item["status"]
         label_status = {
-            "menunggu": "⏳ Menunggu persetujuan dosen",
+            "menunggu": "⏳ Menunggu persetujuan dosen wali",
             "aktif": "✅ Aktif",
             "ditolak": "❌ Ditolak",
         }.get(status, status)
@@ -370,27 +376,27 @@ def hal_kelas_bimbingan(nim: str) -> None:
                 f"Dosen wali: **{item['nama_dosen']}**  \n"
                 f"Status: **{label_status}**")
             if status == "menunggu":
-                st.caption("Data belum bisa dilihat dosen sampai permintaan "
-                           "disetujui.")
+                st.caption("Data belum bisa dilihat dosen wali sampai "
+                           "permintaan disetujui.")
             if st.button("Keluar dari kelas",
                          key=f"mhs_keluar_kelas_{item['id']}",
                          type="secondary"):
                 if kelas.keluar_kelas(item["id"], nim):
                     st.session_state["flash"] = (
-                        "sukses", "Kamu sudah keluar dari kelas. Dosen "
+                        "sukses", "Kamu sudah keluar dari kelas. Dosen wali "
                         "langsung tidak bisa melihat datamu.")
                     st.rerun()
 
     st.divider()
     st.subheader("Siapa yang membuka datamu dan kapan")
-    st.caption("Catatan ini transparan: setiap kali dosen membuka halaman "
-               "Detail datamu, kejadiannya dicatat di sini.")
+    st.caption("Catatan ini transparan: setiap kali dosen wali membuka "
+               "halaman Detail datamu, kejadiannya dicatat di sini.")
     jejak = kelas.jejak_akses_mahasiswa(nim)
     if not jejak:
-        st.info("Belum ada dosen yang membuka datamu.")
+        st.info("Belum ada dosen wali yang membuka datamu.")
     else:
         df = pd.DataFrame([{
-            "Dosen": j["nama_dosen"],
+            "Dosen Wali": j["nama_dosen"],
             "Halaman": j["halaman"],
             "Waktu": j["waktu_tampil"],
         } for j in jejak])
@@ -401,9 +407,13 @@ def hal_kelas_bimbingan(nim: str) -> None:
 # SISI DOSEN
 # ===========================================================================
 def hal_beranda_dosen(dosen: str, nama: str) -> None:
-    st.title("🏠 Beranda Dosen")
+    st.title("🏠 Beranda Dosen Wali")
     st.caption(f"Selamat datang, **{nama}**. Ringkasan kelas bimbinganmu.")
     catatan_resmi()
+    st.info(
+        "**Kelas Bimbingan**: buat kelas dan bagikan kode kelas agar "
+        "mahasiswa bimbingan bisa mengajukan bergabung. **Meja Perwalian**: "
+        "lihat rencana studi mahasiswa lalu setujui atau minta revisi.")
 
     kelas_list = kelas.daftar_kelas(dosen)
     if not kelas_list:
@@ -1073,6 +1083,20 @@ def hal_meja_perwalian_mahasiswa(nim: str) -> None:
     st.title("📨 Meja Perwalian")
     st.caption("Kirim rencana semester depan ke dosen wali dan lihat "
                "balasannya di sini.")
+    if not perwalian.kelas_aktif_mahasiswa(nim):
+        st.info("Fitur ini aktif setelah kamu bergabung ke kelas "
+                "bimbingan. Buka menu Kelas Bimbingan untuk memasukkan "
+                "kode kelas dari dosen wali.")
+        if st.button("Buka Kelas Bimbingan", key="mhs_meja_ke_kelas",
+                     type="primary"):
+            halaman = HALAMAN_MAHASISWA.get("🏫 Kelas Bimbingan")
+            if halaman is not None:
+                st.switch_page(halaman)
+            else:  # pragma: no cover - cadangan bila HALAMAN belum diisi
+                st.session_state["flash"] = (
+                    "peringatan", "Buka menu Kelas Bimbingan lewat sidebar.")
+                st.rerun()
+        return
     daftar = perwalian.kiriman_mahasiswa(nim)
     if not daftar:
         st.info("Belum ada kiriman. Buka menu **Skenario Semester Depan**, "
@@ -1138,8 +1162,8 @@ def hal_meja_perwalian_dosen(dosen: str) -> None:
     """Menu dosen 'Meja Perwalian': daftar kiriman rencana mahasiswa."""
     st.title("📨 Meja Perwalian")
     st.caption("Kiriman rencana semester depan dari mahasiswa bimbinganmu. "
-               "Dosen hanya dapat menyetujui atau meminta revisi; isi rencana "
-               "tidak bisa diubah.")
+               "Dosen wali hanya dapat menyetujui atau meminta revisi; isi "
+               "rencana tidak bisa diubah.")
     catatan_resmi()
     _tombol_kembali()
 
@@ -1212,7 +1236,8 @@ def hal_meja_perwalian_dosen(dosen: str) -> None:
         r3.metric("IPK sekarang", calc.format_angka(
             rencana.get("ipk_sekarang"), 2))
         if rencana.get("mata_kuliah"):
-            st.markdown("**Rencana mata kuliah (tidak dapat diubah dosen):**")
+            st.markdown("**Rencana mata kuliah (tidak dapat diubah dosen "
+                        "wali):**")
             st.dataframe(pd.DataFrame([{
                 "Mata kuliah": m.get("nama", ""),
                 "SKS": f"{float(m.get('sks') or 0):g}",

@@ -172,7 +172,8 @@ def test_login_berhasil_dan_pesan_gagal_netral(store):
     tidak_ada = auth.verifikasi_login(
         "Mahasiswa", "L300260099", "rahasia123", store=store)
     assert tidak_ada["ok"] is False
-    assert tidak_ada["pesan"] == auth.PESAN_LOGIN_GAGAL
+    assert tidak_ada["pesan"] == (
+        "NIM belum terdaftar. Silakan daftar dahulu di tab Daftar Akun.")
 
 
 def test_kunci_setelah_5_kali_salah_tersimpan_di_database(store):
@@ -268,7 +269,9 @@ def test_daftar_dosen_tanpa_secret_dinonaktifkan(store, monkeypatch):
         kode_undangan="apa-saja", store=store)
     assert hasil["ok"] is False
     assert hasil["alasan"] == "dosen_nonaktif"
-    assert hasil["pesan"] == "Pendaftaran dosen belum dibuka"
+    assert hasil["pesan"] == auth.PESAN_DOSEN_NONAKTIF
+    assert "belum diaktifkan oleh pengelola aplikasi" in hasil["pesan"]
+    assert "dosen belum dibuka" not in hasil["pesan"].lower()
 
 
 def test_username_dosen_ganda_ditolak(store):

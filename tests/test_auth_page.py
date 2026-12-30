@@ -89,7 +89,7 @@ def test_halaman_masuk_identitas_dan_ukuran(tmp_path):
     assert ".st-key-auth_left" in gabung
 
     # Pemilih peran + tab Masuk/Daftar.
-    assert [t.label for t in at.tabs] == ["Masuk", "Daftar"]
+    assert [t.label for t in at.tabs] == ["Masuk", "Daftar Akun"]
     assert at.segmented_control(key="auth_peran").value == "Mahasiswa"
 
     # Label NIM untuk mahasiswa, aksen biru + ikon topi toga.
@@ -196,10 +196,9 @@ def test_login_berhasil_dan_gagal_netral_di_ui(tmp_path):
     at.button(key="auth_tombol_masuk").click().run()
     assert not at.exception
     pesan = [e.value for e in at.error]
-    assert pesan == ["NIM/username atau password salah"]
+    assert pesan == ["NIM atau password salah"]
     assert "password salah" in pesan[0].lower()
-    assert "password" not in pesan[0].replace(
-        "NIM/username atau password salah", "")
+    assert "Username" not in pesan[0]
 
     # Password benar -> masuk ke Beranda dengan data milik akun (NIM).
     at.text_input(key="auth_masuk_sandi").input("rahasia123")
@@ -245,14 +244,19 @@ def test_penguncian_setelah_5_kali_salah_tersimpan_di_db(tmp_path):
 def test_daftar_dosen_kode_benar_salah_dan_tanpa_secret(tmp_path, monkeypatch):
     db_path = tmp_path / "uji.db"
 
-    # Tanpa secret -> pendaftaran dosen dinonaktifkan.
+    # Tanpa secret -> pendaftaran dosen wali dinonaktifkan.
     monkeypatch.delenv("KODE_UNDANGAN_DOSEN", raising=False)
     at = _app(db_path)
     at.run()
     at.segmented_control(key="auth_peran").set_value("Dosen").run()
-    assert "Pendaftaran dosen belum dibuka" in " ".join(
-        w.value for w in at.warning)
+    info = " ".join(w.value for w in at.info)
+    assert "Pendaftaran akun dosen wali belum diaktifkan oleh pengelola" \
+        in info
+    assert "Hubungi pengelola untuk mendapatkan kode undangan." in info
+    assert "dosen belum dibuka" not in info.lower()
     assert not any(t.key == "auth_daftar_undangan" for t in at.text_input)
+    tombol_daftar = [b for b in at.button if b.key == "auth_tombol_daftar"]
+    assert tombol_daftar and tombol_daftar[0].disabled is True
 
     # Dengan secret -> kode salah ditolak, kode benar berhasil.
     monkeypatch.setenv("KODE_UNDANGAN_DOSEN", "kode-uji-2026")
@@ -266,7 +270,7 @@ def test_daftar_dosen_kode_benar_salah_dan_tanpa_secret(tmp_path, monkeypatch):
     at2.text_input(key="auth_daftar_Dosen_ulangi").input("dosen12345")
     at2.text_input(key="auth_daftar_undangan").input("kode-salah")
     at2.button(key="auth_tombol_daftar").click().run()
-    assert "Kode undangan dosen salah." in " ".join(
+    assert "Kode undangan salah." in " ".join(
         e.value for e in at2.error)
 
     at2.text_input(key="auth_daftar_undangan").input("kode-uji-2026")
@@ -277,7 +281,7 @@ def test_daftar_dosen_kode_benar_salah_dan_tanpa_secret(tmp_path, monkeypatch):
 
     # Dosen masuk ke Beranda Dosen dengan navigasi sisi dosen.
     assert at2.session_state["auth_pengguna"]["peran"] == "Dosen"
-    assert [t.value for t in at2.title] == ["🏠 Beranda Dosen"]
+    assert [t.value for t in at2.title] == ["🏠 Beranda Dosen Wali"]
     gabung = _gabung_markdown(at2)
     assert "Dosen FKI" in gabung
     assert any(b.label == "🚪 Keluar" for b in at2.sidebar.button)
@@ -318,8 +322,7 @@ def test_lupa_password_dengan_kode_pemulihan_di_ui(tmp_path):
     at.text_input(key="auth_masuk_nim").input("L300260046")
     at.text_input(key="auth_masuk_sandi").input("rahasia123")
     at.button(key="auth_tombol_masuk").click().run()
-    assert [e.value for e in at.error] == [
-        "NIM/username atau password salah"]
+    assert [e.value for e in at.error] == ["NIM atau password salah"]
     at.text_input(key="auth_masuk_sandi").input("baru12345")
     at.button(key="auth_tombol_masuk").click().run()
     assert at.session_state["auth_pengguna"]["id"] == "L300260046"
@@ -376,7 +379,7 @@ def test_mahasiswa_tidak_bisa_membuka_halaman_dosen(tmp_path):
     assert not any("nav_dosen" in str(k).lower() for k in halaman)
     assert all("dosen" not in str(k).lower() for k in halaman)
     judul = [t.value for t in at.title]
-    assert "🏠 Beranda Dosen" not in judul
+    assert "🏠 Beranda Dosen Wali" not in judul
     assert "👥 Daftar Mahasiswa" not in judul
 
     # Menu mahasiswa terdaftar di GRUP_MENU tidak memuat halaman dosen;
@@ -390,7 +393,7 @@ def test_mahasiswa_tidak_bisa_membuka_halaman_dosen(tmp_path):
 
     # Upaya membuka halaman dosen lewat URL langsung oleh mahasiswa hanya
     # menampilkan halaman mahasiswa (gerbang peran di app.py).
-    assert "Beranda Dosen" not in _gabung_markdown(at)
+    assert "Beranda Dosen Wali" not in _gabung_markdown(at)
 
 
 def test_mahasiswa_punya_data_terpisah_dari_tamu(tmp_path):
