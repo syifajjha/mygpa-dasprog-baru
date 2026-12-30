@@ -148,9 +148,36 @@ di-commit**. Jangan menaruh kode atau rahasia apa pun di repositori.
 ## Sisi dosen wali (Tahap 1 dari 3)
 
 Dosen yang masuk memakai **username + password** melihat menu dengan aksen
-hijau teal: **UTAMA** (Beranda Dosen, Ringkasan Kelas), **KELAS** (Kelas
-Bimbingan, Daftar Mahasiswa), **PANTAU** (Lampu Lalu Lintas), dan
-**LAINNYA** (Pengaturan). Semua halaman dosen menampilkan catatan:
+hijau teal dan badge **DOSEN WALI · PANEL PERWALIAN** di sidebar:
+
+| Grup | Menu | Isi |
+| --- | --- | --- |
+| **UTAMA** | 🏠 Beranda Dosen Wali | Hero sapaan waktu, identitas dosen, 6 kartu perhatian, aksi cepat, ringkas kelas, aktivitas, kiriman, tindak lanjut |
+| | 👤 Profil Dosen | Identitas dosen wali (nama, NIDN/NIP, fakultas, prodi, kontak, jam konsultasi) + tombol **Edit Profile** |
+| | 📊 Ringkasan Kelas | Agregat kelas (minimal 5 anggota berdata) |
+| **KELAS** | 🏫 Kelas Bimbingan | Buat kelas, kode 6 karakter, buka/tutup pendaftaran, setujui/tolak, keluarkan anggota |
+| | 👥 Daftar Mahasiswa | Tabel mahasiswa, cari & filter, buka Detail (halaman tersembunyi) |
+| **PANTAU** | 🚦 Lampu Lalu Lintas | Status Hijau/Kuning/Merah + alasan |
+| | 🗺️ Peta Panas IP | Kisi IP mahasiswa × semester (non-peringkat) |
+| | 🎓 Jalur Lulus | Estimasi kelulusan per kategori |
+| | 📉 Mata Kuliah Penghambat | Agregat MK D/E (min 5 mahasiswa, min 3 pengambil) |
+| **BIMBING** | 📨 Meja Perwalian | Kiriman rencana mahasiswa, setujui/perlu revisi |
+| | 📝 Catatan & Tindak Lanjut | Catatan pertemuan + tindak lanjut |
+| | 📄 Lembar Bimbingan | PDF 1 halaman A4 per mahasiswa |
+| | 🧪 Ruang Simulasi Bantuan | Simulasi ubah nilai tanpa mengubah data |
+| **LAINNYA** | 📢 Pengumuman | Pesan satu arah ke anggota aktif |
+| | 📦 Ekspor | Rekap Excel/PDF kelas tanpa peringkat |
+| | 🕵️ Jejak Akses | Riwayat halaman data yang dibuka dosen |
+| | ⚙️ Pengaturan | Ambang peringatan Lampu Lalu Lintas per kelas |
+| | 🔐 Keamanan Akun | Ganti sandi, nama, sesi, hapus akun |
+
+**Pembeda mahasiswa vs dosen:** beranda mahasiswa memakai hero biru
+"Beranda Mahasiswa", sidebar berbadge **MAHASISWA · RUANG BELAJAR**, dan menu
+berisi fitur belajar (IP, IPK, nilai akhir, simulasi, rencana, KHS, dst.).
+Beranda dosen memakai hero teal "Beranda Dosen Wali" sebagai pusat kendali
+perwalian (kelas, lampu akademik, meja perwalian, catatan, tindak lanjut).
+
+Semua halaman dosen menampilkan catatan:
 *"Data diisi sendiri oleh mahasiswa, bukan data resmi BAAK. Jangan
 dijadikan dasar keputusan resmi."*
 

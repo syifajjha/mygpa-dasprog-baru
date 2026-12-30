@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 import calc
@@ -1463,6 +1464,66 @@ def siapkan_kolom_kelas_baru(db_path=None) -> None:
             conn.execute(
                 "ALTER TABLE kelas ADD COLUMN batas_daftar TEXT NOT NULL DEFAULT ''"
             )
+
+
+def siapkan_tabel_profil_dosen(db_path=None) -> None:
+    """Membuat tabel profil dosen wali bila belum ada."""
+    with koneksi(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS profil_dosen (
+                username       TEXT PRIMARY KEY,
+                nama           TEXT NOT NULL DEFAULT '',
+                nidn           TEXT NOT NULL DEFAULT '',
+                fakultas       TEXT NOT NULL DEFAULT '',
+                prodi          TEXT NOT NULL DEFAULT '',
+                kontak         TEXT NOT NULL DEFAULT '',
+                jam_konsultasi TEXT NOT NULL DEFAULT '',
+                diperbarui     TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+
+
+def ambil_profil_dosen(username: str, db_path=None) -> dict:
+    """Mengembalikan profil dosen wali (kosong bila belum diisi)."""
+    siapkan_tabel_profil_dosen(db_path)
+    kosong = {"username": str(username or "").strip().lower(), "nama": "",
+              "nidn": "", "fakultas": "", "prodi": "", "kontak": "",
+              "jam_konsultasi": "", "diperbarui": ""}
+    with koneksi(db_path) as conn:
+        row = conn.execute(
+            "SELECT username, nama, nidn, fakultas, prodi, kontak, "
+            "jam_konsultasi, diperbarui FROM profil_dosen WHERE username = ?",
+            (kosong["username"],),
+        ).fetchone()
+    return dict(row) if row else kosong
+
+
+def simpan_profil_dosen(username: str, nama: str = "", nidn: str = "",
+                        fakultas: str = "", prodi: str = "",
+                        kontak: str = "", jam_konsultasi: str = "",
+                        db_path=None) -> None:
+    """Menyimpan identitas profil dosen wali."""
+    siapkan_tabel_profil_dosen(db_path)
+    user = str(username or "").strip().lower()
+    if not user:
+        return
+    waktu = datetime.now().isoformat(timespec="seconds")
+    with koneksi(db_path) as conn:
+        conn.execute(
+            "INSERT INTO profil_dosen (username, nama, nidn, fakultas, prodi, "
+            "kontak, jam_konsultasi, diperbarui) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(username) DO UPDATE SET nama = excluded.nama, "
+            "nidn = excluded.nidn, fakultas = excluded.fakultas, "
+            "prodi = excluded.prodi, kontak = excluded.kontak, "
+            "jam_konsultasi = excluded.jam_konsultasi, "
+            "diperbarui = excluded.diperbarui",
+            (user, str(nama or "").strip(), str(nidn or "").strip(),
+             str(fakultas or "").strip(), str(prodi or "").strip(),
+             str(kontak or "").strip(), str(jam_konsultasi or "").strip(),
+             waktu),
+        )
 
 
 def siapkan_tabel_kelas(db_path=None) -> None:

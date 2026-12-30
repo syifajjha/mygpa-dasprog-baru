@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime
 
 import altair as alt
 import pandas as pd
@@ -63,6 +64,7 @@ def _siapkan_semua_tabel() -> None:
     db.siapkan_tabel_tugas_akhir()
     # Tabel kelas bimbingan hanya di database utama (lintas akun).
     db.siapkan_tabel_kelas(db.path_utama())
+    db.siapkan_tabel_profil_dosen(db.path_utama())
     db.siapkan_kolom_kelas_baru(db.path_utama())
 
 # ---------------------------------------------------------------------------
@@ -388,6 +390,71 @@ h1 + div, h2 + div, h3 + div {
 
 st.markdown(TEMA_CERAH_CSS, unsafe_allow_html=True)
 
+# CSS tambahan: pembeda tampilan mahasiswa vs dosen (hero & badge sidebar).
+CSS_PEMBEDA_PERAN = """<style>
+/* Badge pembeda sisi mahasiswa vs sisi dosen wali di sidebar. */
+.mhs-sidebar-badge {
+    display: inline-block;
+    margin: 0.2rem 0 0.35rem;
+    padding: 0.18rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    background: #e3f2fd;
+    color: #0b4f8a;
+    border: 1px solid #9ecdf5;
+}
+.dosen-badge {
+    display: inline-block;
+    margin: 0.2rem 0 0.2rem;
+    padding: 0.18rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    background: #ccfbf1;
+    color: #115e59;
+    border: 1px solid #5eead4;
+}
+/* ---------- Beranda Mahasiswa: hero biru (beda dari dosen teal) ---------- */
+.mhs-hero {
+    background: linear-gradient(135deg, #1e88e5 0%, #26c6da 100%);
+    color: #ffffff;
+    border-radius: 18px;
+    padding: 1.05rem 1.2rem;
+    margin: 0.1rem 0 0.85rem;
+    box-shadow: 0 18px 34px -24px rgba(30, 136, 229, 0.85);
+}
+.mhs-hero-sapaan {
+    display: inline-block;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: #0b4f8a;
+    background: #ffffff;
+    border-radius: 999px;
+    padding: 0.25rem 0.7rem;
+    margin-bottom: 0.45rem;
+}
+.mhs-hero-judul {
+    font-size: 1.35rem;
+    font-weight: 800;
+    line-height: 1.2;
+    color: #ffffff;
+}
+.mhs-hero-sub {
+    font-size: 0.88rem;
+    color: #eaf6ff;
+    margin-top: 0.2rem;
+}
+@media (max-width: 520px) {
+    .mhs-hero-judul { font-size: 1.1rem; }
+}
+</style>"""
+
+
+st.markdown(CSS_PEMBEDA_PERAN, unsafe_allow_html=True)
+
 # Lokasi gambar aset (dihitung dari folder app.py agar tetap benar saat
 # dijalankan dari folder lain).
 BASE_DIR_APP = os.path.dirname(os.path.abspath(__file__))
@@ -500,6 +567,18 @@ def _tombol_menu(label: str, judul_menu: str, key: str,
 def hal_beranda() -> None:
     if os.path.exists(LOGO_PATH):
         st.image(LOGO_PATH, width=64)
+    jam = datetime.now().hour
+    sapaan = ("Selamat pagi" if 4 <= jam < 11 else
+              "Selamat siang" if 11 <= jam < 15 else
+              "Selamat sore" if 15 <= jam < 18 else
+              "Selamat malam")
+    nama_beranda = _pengguna_aktif.get("nama") or _id_aktif or "Pengguna"
+    st.markdown(
+        "<div class='mhs-hero'>"
+        f"<div class='mhs-hero-sapaan'>{sapaan}, {nama_beranda}</div>"
+        "<div class='mhs-hero-judul'>Beranda Mahasiswa</div>"
+        "<div class='mhs-hero-sub'>Pantau IP, IPK, dan target akademikmu.</div>"
+        "</div>", unsafe_allow_html=True)
     st.title("MyGPA")
     if _peran_aktif == auth.PERAN_TAMU:
         st.caption("Pantau IP, IPK, dan target akademikmu. Mode tamu: data "
@@ -3193,6 +3272,7 @@ dosen_page.HALAMAN_MAHASISWA = HALAMAN
 GRUP_MENU_DOSEN = {
     "UTAMA": [
         ("🏠 Beranda Dosen Wali", "beranda_dosen"),
+        ("👤 Profil Dosen", "profil_dosen"),
         ("📊 Ringkasan Kelas", "ringkasan_kelas"),
     ],
     "KELAS": [
@@ -3201,20 +3281,20 @@ GRUP_MENU_DOSEN = {
     ],
     "PANTAU": [
         ("🚦 Lampu Lalu Lintas", "lampu_lalu_lintas"),
+        ("🗺️ Peta Panas IP", "peta_panas"),
         ("🎓 Jalur Lulus", "jalur_lulus"),
         ("📉 Mata Kuliah Penghambat", "penghambat"),
     ],
     "BIMBING": [
         ("📨 Meja Perwalian", "meja_perwalian_dosen"),
-        ("🧪 Ruang Simulasi Bantuan", "ruang_simulasi_bantuan"),
-        ("📄 Lembar Bimbingan", "lembar_bimbingan"),
-        ("🗺️ Peta Panas IP", "peta_panas"),
         ("📝 Catatan & Tindak Lanjut", "catatan_tindak_lanjut"),
+        ("📄 Lembar Bimbingan", "lembar_bimbingan"),
+        ("🧪 Ruang Simulasi Bantuan", "ruang_simulasi_bantuan"),
     ],
     "LAINNYA": [
         ("📢 Pengumuman", "pengumuman_dosen"),
-        ("🕵️ Jejak Akses", "jejak_akses_dosen"),
         ("📦 Ekspor", "ekspor_dosen"),
+        ("🕵️ Jejak Akses", "jejak_akses_dosen"),
         ("⚙️ Pengaturan", "pengaturan_dosen"),
         ("🔐 Keamanan Akun", "keamanan_akun_dosen"),
     ],
@@ -3223,6 +3303,7 @@ GRUP_MENU_DOSEN = {
 SLUG_HALAMAN_DOSEN = {
     "🏠 Beranda Dosen Wali": "beranda-dosen",
     "📊 Ringkasan Kelas": "ringkasan-kelas",
+    "👤 Profil Dosen": "profil-dosen",
     "🏫 Kelas Bimbingan": "kelas-bimbingan-dosen",
     "👥 Daftar Mahasiswa": "daftar-mahasiswa",
     "🚦 Lampu Lalu Lintas": "lampu-lalu-lintas",
@@ -3247,6 +3328,11 @@ def _halaman_dosen_beranda() -> None:
 
 def _halaman_dosen_ringkasan() -> None:
     dosen_page.hal_ringkasan_kelas(_id_aktif)
+
+
+def _halaman_dosen_profil() -> None:
+    dosen_page.hal_profil_dosen(_id_aktif,
+                               _pengguna_aktif.get("nama") or "")
 
 
 def _halaman_dosen_kelas() -> None:
@@ -3321,6 +3407,9 @@ HALAMAN_DOSEN = {
     "beranda_dosen": st.Page(
         _halaman_dosen_beranda, title="🏠 Beranda Dosen Wali",
         url_path=SLUG_HALAMAN_DOSEN["🏠 Beranda Dosen Wali"], default=True),
+    "profil_dosen": st.Page(
+        _halaman_dosen_profil, title="👤 Profil Dosen",
+        url_path=SLUG_HALAMAN_DOSEN["👤 Profil Dosen"]),
     "ringkasan_kelas": st.Page(
         _halaman_dosen_ringkasan, title="📊 Ringkasan Kelas",
         url_path=SLUG_HALAMAN_DOSEN["📊 Ringkasan Kelas"]),
@@ -3495,7 +3584,11 @@ def tampilkan_identitas_sidebar() -> None:
     nama = _pengguna_aktif.get("nama") or _id_aktif or "Pengguna"
     peran = auth.label_peran(_peran_aktif or "Tamu")
     with st.sidebar:
-        if _peran_aktif != auth.PERAN_TAMU:
+        if _peran_aktif == auth.PERAN_DOSEN:
+            # Di sisi dosen, tautan Keamanan Akun sudah ada di menu sidebar
+            # (nav_dosen_keamanan_akun_dosen); jangan tampil ganda.
+            pass
+        elif _peran_aktif != auth.PERAN_TAMU:
             if st.button("🔐 Keamanan Akun", key="sidebar_ke_keamanan",
                          width="stretch"):
                 st.switch_page(HALAMAN["🔐 Keamanan Akun"])
@@ -3535,8 +3628,14 @@ if _peran_aktif == auth.PERAN_DOSEN:
         dosen_page.pasang_css_hp()
         if os.path.exists(SIDEBAR_LOGO_UMS):
             st.sidebar.image(SIDEBAR_LOGO_UMS, width="stretch")
+        st.sidebar.markdown(
+            "<div class='dosen-badge'>DOSEN WALI · PANEL PERWALIAN</div>",
+            unsafe_allow_html=True)
+        st.sidebar.caption("Menu khusus dosen wali: kelas bimbingan, pantau "
+                           "akademik, meja perwalian, catatan, ekspor.")
         cari_dosen = st.sidebar.text_input(
-            "Cari menu", placeholder="Ketik nama menu…", key="cari_menu_dosen")
+            "Cari menu dosen", placeholder="Ketik menu dosen…",
+            key="cari_menu_dosen")
         semua_judul_dosen = {
             judul: nama for judul_grup in GRUP_MENU_DOSEN.values()
             for judul, nama in judul_grup
@@ -3588,8 +3687,11 @@ if os.path.exists(SIDEBAR_LOGO_UMS):
     st.sidebar.image(SIDEBAR_LOGO_UMS, width="stretch")
 
 # Kotak pencarian menu di bagian atas sidebar.
+st.sidebar.markdown(
+    "<div class='mhs-sidebar-badge'>MAHASISWA · RUANG BELAJAR</div>",
+    unsafe_allow_html=True)
 cari_menu = st.sidebar.text_input(
-    "Cari menu", placeholder="Ketik nama menu…", key="cari_menu")
+    "Cari menu mahasiswa", placeholder="Ketik nama menu…", key="cari_menu")
 
 # Tampilkan menu bergrup yang cocok dengan teks pencarian.
 ada_hasil = False

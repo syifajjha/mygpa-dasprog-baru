@@ -12,6 +12,7 @@ mahasiswa (sidebar dengan kotak cari menu, grup menu, tombol kartu putih).
 from __future__ import annotations
 
 import os
+from datetime import datetime
 
 import altair as alt
 import pandas as pd
@@ -231,6 +232,40 @@ body:has(.st-key-dosen_shell) [data-testid="stSidebar"] .stButton > button[kind=
         min-width: 520px;
     }}
 }}
+/* ---------- Beranda Dosen Wali: tata letak pusat kendali ---------- */
+.dosen-hero {{
+    background: linear-gradient(135deg, #0d9488 0%, #26c6da 100%);
+    color: #ffffff;
+    border-radius: 18px;
+    padding: 1.1rem 1.25rem;
+    margin: 0.2rem 0 0.9rem;
+    box-shadow: 0 18px 34px -24px rgba(13, 148, 136, 0.85);
+}}
+.dosen-hero-judul {{
+    font-size: 1.35rem;
+    font-weight: 800;
+    line-height: 1.2;
+    margin: 0;
+    color: #ffffff;
+}}
+.dosen-hero-sub {{
+    font-size: 0.88rem;
+    color: #e6fffb;
+    margin-top: 0.2rem;
+}}
+.dosen-hero-sapaan {{
+    display: inline-block;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: #10403a;
+    background: #ffffff;
+    border-radius: 999px;
+    padding: 0.25rem 0.7rem;
+    margin-bottom: 0.45rem;
+}}
+@media (max-width: 520px) {{
+    .dosen-hero-judul {{ font-size: 1.1rem; }}
+}}
 </style>"""
 
 
@@ -307,6 +342,24 @@ def _pindah(nama: str) -> None:
     _halaman = HALAMAN_DOSEN.get(nama)
     if _halaman is not None:
         st.switch_page(_halaman)
+
+
+def tampilkan_profil_dosen(dosen: str) -> None:
+    """Identitas singkat dosen wali (dipakai Beranda & Profil Dosen)."""
+    profil = db.ambil_profil_dosen(dosen)
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Nama dosen", profil.get("nama") or "-")
+    k2.metric("NIDN/NIP", profil.get("nidn") or "-")
+    k3.metric("Program studi", profil.get("prodi") or "-")
+    baris = []
+    if profil.get("fakultas"):
+        baris.append(f"Fakultas: {profil['fakultas']}")
+    if profil.get("kontak"):
+        baris.append(f"Kontak: {profil['kontak']}")
+    if profil.get("jam_konsultasi"):
+        baris.append(f"Jam konsultasi: {profil['jam_konsultasi']}")
+    if baris:
+        st.caption(" · ".join(baris))
 
 
 def _kosong_kelas(judul: str, penjelasan: str, contoh: str | None = None,
@@ -475,27 +528,60 @@ def hal_kelas_bimbingan(nim: str) -> None:
 # SISI DOSEN
 # ===========================================================================
 def hal_beranda_dosen(dosen: str, nama: str) -> None:
+    """Beranda Dosen Wali — pusat kendali harian perwalian akademik."""
+    jam = datetime.now().hour
+    sapaan = ("Selamat pagi" if 4 <= jam < 11 else
+              "Selamat siang" if 11 <= jam < 15 else
+              "Selamat sore" if 15 <= jam < 18 else
+              "Selamat malam")
+    profil = db.ambil_profil_dosen(dosen)
+    nama_tampil = profil.get("nama") or nama or dosen
+
+    st.markdown(
+        f'<div class="dosen-hero">'
+        f'<div class="dosen-hero-sapaan">{sapaan}, {nama_tampil}</div>'
+        f'<div class="dosen-hero-judul">Beranda Dosen Wali</div>'
+        f'<div class="dosen-hero-sub">Pusat kendali perwalian akademik — '
+        f'pantau kelas, lampu akademik, rencana studi, dan tindak lanjut '
+        f'mahasiswa bimbinganmu.</div></div>',
+        unsafe_allow_html=True)
     st.title("🏠 Beranda Dosen Wali")
-    st.caption(f"Selamat datang, **{nama}**. Ringkasan kelas bimbinganmu.")
     catatan_resmi()
-    st.info(
-        "**Kelas Bimbingan**: buat kelas dan bagikan kode kelas agar "
-        "mahasiswa bimbingan bisa mengajukan bergabung. **Meja Perwalian**: "
-        "lihat rencana studi mahasiswa lalu setujui atau minta revisi.")
+    if st.button("👤 Profil Dosen", key="dosen_beranda_ke_profil"):
+        _ke_halaman("profil_dosen")
 
     kelas_list = kelas.daftar_kelas(dosen)
     if not kelas_list:
+        st.info(
+            "**Kelas Bimbingan**: buat kelas dan bagikan kode kelas agar "
+            "mahasiswa bimbingan bisa mengajukan bergabung. **Meja Perwalian**: "
+            "lihat rencana studi mahasiswa lalu setujui atau minta revisi.")
+        st.subheader("Mulai dalam tiga langkah")
+        with st.container(border=True):
+            st.markdown(
+                "1. **Buat kelas + tahun ajaran** di menu Kelas Bimbingan.\n"
+                "2. **Salin kode kelas/tautan undangan** dan bagikan ke "
+                "mahasiswa bimbingan.\n"
+                "3. **Setujui permintaan bergabung**; data mahasiswa aktif "
+                "langsung tampil di beranda ini.")
         _kosong_kelas(
             "Belum ada kelas bimbingan",
             "Kelas adalah pintu masuk semua fitur perwalian: lampu, peta panas, "
             "meja perwalian, dan lembar bimbingan. Buat satu kelas, bagikan "
             "kodenya, lalu setujui mahasiswa yang bergabung.",
-            contoh="6 kartu “Perlu perhatian hari ini”, daftar kiriman rencana, "
+            contoh="Kartu “Perlu perhatian hari ini”, daftar kiriman rencana, "
                    "dan tindak lanjut belum selesai.")
         if st.button("➕ Buat kelas pertama",
                      key="dosen_buat_kelas_pertama", type="primary"):
             _ke_halaman("kelas_bimbingan_dosen")
         return
+
+    st.subheader("Identitas dosen wali")
+    tampilkan_profil_dosen(dosen)
+    if not (profil.get("nama") or profil.get("fakultas")
+            or profil.get("prodi")):
+        st.caption("Lengkapi identitas di menu 👤 Profil Dosen agar tampil "
+                   "di beranda dan lembar bimbingan.")
 
     perhatian = kelas.perhatian_hari_ini(dosen)
     kiriman_menunggu = perwalian.jumlah_menunggu_dosen(dosen)
@@ -546,7 +632,39 @@ def hal_beranda_dosen(dosen: str, nama: str) -> None:
                         lampu.STATUS_BELUM)
                     _ke_halaman("daftar_mahasiswa")
 
-    # Aktivitas terbaru (5 baris) — dari tabel yang sudah ada
+    st.divider()
+    st.subheader("Aksi cepat")
+    a1, a2, a3, a4 = st.columns(4)
+    with a1:
+        if st.button("👥 Daftar Mahasiswa", key="dosen_aksi_daftar",
+                     width="stretch"):
+            _ke_halaman("daftar_mahasiswa")
+    with a2:
+        if st.button("🚦 Lampu Lalu Lintas", key="dosen_aksi_lampu",
+                     width="stretch"):
+            _ke_halaman("lampu_lalu_lintas")
+    with a3:
+        if st.button("📨 Meja Perwalian", key="dosen_aksi_meja",
+                     width="stretch"):
+            _ke_halaman("meja_perwalian_dosen")
+    with a4:
+        if st.button("📝 Catatan & Tindak Lanjut",
+                     key="dosen_aksi_tindak", width="stretch"):
+            _ke_halaman("catatan_tindak_lanjut")
+
+    st.divider()
+    st.subheader("Kelas bimbinganmu")
+    for item in kelas_list:
+        anggota = db.daftar_anggota_kelas(item["id"], kelas.STATUS_AKTIF)
+        menunggu = db.daftar_anggota_kelas(item["id"], kelas.STATUS_MENUNGGU)
+        with st.container(border=True, key=f"dosen_beranda_kelas_{item['id']}"):
+            st.markdown(
+                f"**{item['nama']}** · {item['tahun_ajaran'] or '-'} · "
+                f"kode `{item['kode']}`")
+            st.caption(f"{len(anggota)} anggota aktif · {len(menunggu)} "
+                       f"permintaan menunggu · pendaftaran "
+                       f"{'buka' if int(item['terbuka'] or 0) else 'tutup'}")
+
     st.divider()
     st.subheader("Aktivitas terbaru")
     aktivitas = []
@@ -591,18 +709,103 @@ def hal_beranda_dosen(dosen: str, nama: str) -> None:
                      type="secondary"):
             _ke_halaman("meja_perwalian_dosen")
 
-    st.divider()
-    st.subheader("Kelas bimbinganmu")
-    for item in kelas_list:
-        anggota = db.daftar_anggota_kelas(item["id"], kelas.STATUS_AKTIF)
-        menunggu = db.daftar_anggota_kelas(item["id"], kelas.STATUS_MENUNGGU)
-        with st.container(border=True, key=f"dosen_beranda_kelas_{item['id']}"):
-            st.markdown(
-                f"**{item['nama']}** · {item['tahun_ajaran'] or '-'} · "
-                f"kode `{item['kode']}`")
-            st.caption(f"{len(anggota)} anggota aktif · {len(menunggu)} "
-                       f"permintaan menunggu · pendaftaran "
-                       f"{'buka' if int(item['terbuka'] or 0) else 'tutup'}")
+
+# ===========================================================================
+# HALAMAN: PROFIL DOSEN WALI
+# ===========================================================================
+def hal_profil_dosen(dosen: str, nama: str = "") -> None:
+    """Identitas dosen wali: tampil tersimpan, tombol Edit Profile."""
+    st.title("👤 Profil Dosen")
+    st.caption("Identitas dosen wali yang ditampilkan di beranda bimbingan.")
+    catatan_resmi()
+    _tombol_kembali()
+
+    profil = db.ambil_profil_dosen(dosen)
+    nama_lama = str(profil.get("nama") or "").strip()
+    nidn_lama = str(profil.get("nidn") or "").strip()
+    fak_lama = str(profil.get("fakultas") or "").strip()
+    prodi_lama = str(profil.get("prodi") or "").strip()
+    kontak_lama = str(profil.get("kontak") or "").strip()
+    jam_lama = str(profil.get("jam_konsultasi") or "").strip()
+
+    def _bersihkan_kunci_profil_dosen() -> None:
+        for kunci in list(st.session_state.keys()):
+            if (kunci.startswith("profil_dosen_prodi_")
+                    or kunci in ("profil_dosen_fakultas",
+                                 "profil_dosen_nama", "profil_dosen_nidn",
+                                 "profil_dosen_kontak", "profil_dosen_jam")):
+                st.session_state.pop(kunci, None)
+
+    terisi = bool(nama_lama or nidn_lama or fak_lama or prodi_lama)
+    sedang_edit = bool(st.session_state.get("_profil_dosen_mode_edit", False))
+    if terisi and not sedang_edit:
+        if st.button("Edit Profile", key="profil_dosen_tombol_edit",
+                     type="primary"):
+            _bersihkan_kunci_profil_dosen()
+            st.session_state["_profil_dosen_mode_edit"] = True
+            st.rerun()
+        st.subheader("Identitas dosen wali")
+        tampilkan_profil_dosen(dosen)
+        if profil.get("diperbarui"):
+            st.caption(f"Terakhir diperbarui: {profil['diperbarui']}")
+        return
+
+    if terisi:
+        st.caption("Perbarui data lama lalu simpan.")
+
+    daftar_fak = calc.daftar_fakultas()
+    opsi_fak = ["— Pilih fakultas —"] + daftar_fak
+    if fak_lama and fak_lama not in opsi_fak:
+        opsi_fak.append(fak_lama)
+    idx_fak = opsi_fak.index(fak_lama) if fak_lama in opsi_fak else 0
+    fak_in = st.selectbox("Fakultas", opsi_fak, index=idx_fak,
+                          key="profil_dosen_fakultas")
+    fak_dipilih = "" if fak_in == "— Pilih fakultas —" else fak_in
+    daftar_prodi = calc.daftar_prodi(fak_dipilih) if fak_dipilih else []
+    opsi_prodi = ["— Pilih program studi —"] + daftar_prodi
+    if prodi_lama and prodi_lama not in opsi_prodi:
+        opsi_prodi.append(prodi_lama)
+    idx_prodi = (opsi_prodi.index(prodi_lama)
+                 if prodi_lama in opsi_prodi else 0)
+    prodi_in = st.selectbox(
+        "Program studi", opsi_prodi, index=idx_prodi,
+        key=f"profil_dosen_prodi_{fak_dipilih or 'kosong'}",
+        disabled=not fak_dipilih,
+        help=("Pilih fakultas dulu untuk melihat daftar program studi."
+              if not fak_dipilih else None))
+    prodi_dipilih = "" if prodi_in.startswith("— Pilih") else prodi_in
+
+    with st.form("form_profil_dosen"):
+        c1, c2 = st.columns(2)
+        nama_in = c1.text_input("Nama lengkap", value=profil["nama"] or nama,
+                                placeholder="Nama lengkap dosen wali")
+        nidn_in = c2.text_input("NIDN/NIP (opsional)", value=nidn_lama,
+                                placeholder="contoh: 0612345678")
+        d1, d2 = st.columns(2)
+        kontak_in = d1.text_input("Kontak (email/WA, opsional)",
+                                  value=kontak_lama,
+                                  placeholder="contoh: nama@ums.ac.id")
+        jam_in = d2.text_input("Jam konsultasi (opsional)", value=jam_lama,
+                               placeholder="contoh: Senin 09.00–11.00")
+        simpan = st.form_submit_button("💾 Simpan profil", type="primary")
+    if simpan:
+        db.simpan_profil_dosen(dosen, nama_in, nidn_in, fak_dipilih,
+                               prodi_dipilih, kontak_in, jam_in)
+        if nama_in.strip():
+            try:
+                import auth as _auth
+                if hasattr(_auth, "ubah_nama_akun"):
+                    _auth.ubah_nama_akun("Dosen", dosen, nama_in.strip())
+            except Exception:
+                pass
+        _bersihkan_kunci_profil_dosen()
+        st.session_state["_profil_dosen_mode_edit"] = False
+        st.session_state["flash"] = ("sukses", "Profil dosen disimpan.")
+        st.rerun()
+    if terisi and st.button("Batal", key="profil_dosen_batal"):
+        _bersihkan_kunci_profil_dosen()
+        st.session_state["_profil_dosen_mode_edit"] = False
+        st.rerun()
 
 
 def hal_ringkasan_kelas(dosen: str) -> None:
