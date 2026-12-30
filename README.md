@@ -352,13 +352,12 @@ mahasiswa + gerbang URL).
 | --- | --- |
 | **Beranda** | Ringkasan IPK/IP terakhir, target, dan panduan |
 | **Dashboard** | Ringkasan studi dan pengaturan tampilan |
-| **Profil** | Nama, fakultas, program studi, target IPK |
+| **Profil** | Menampilkan identitas tersimpan; tombol **Edit Profile** membuka formulir berisi data lama |
 | **IP Semester** | Tambah/hapus semester, mata kuliah, dan nilai huruf |
 | **IPK Kumulatif** | IPK keseluruhan dan rekap per semester |
 | **Nilai Akhir** | Nilai akhir dari komponen berbobot |
 | **Simulasi What-if** | Simulasi perubahan nilai |
 | **Skenario Semester Depan** | Proyeksi IPK semester depan |
-| **Simulasi Ulang Nilai** | Perhitungan jika nilai diulang |
 | **Target Saya** | Target IP/IPK dan syarat predikat |
 | **Statistik Nilai** | Sebaran, kontribusi, dan dampak perbaikan |
 | **Syarat Lulus UMS** | Checklist syarat kelulusan |
@@ -382,8 +381,8 @@ mahasiswa + gerbang URL).
 ## Pembaruan 30 Desember 2026 (revisi menu)
 
 - **README ini** kini mencakup menu baru mahasiswa: 🗓️ Rencana Studi,
-  🤝 Kontrak Belajar, 📜 KHS & Transkrip, 💰 Kesiapan Beasiswa,
-  🎫 Kartu Terbang, 🌡️ Peta Panas Pribadi, dan 🔐 Keamanan Akun.
+  📜 KHS & Transkrip, 💰 Kesiapan Beasiswa,
+  dan 🔐 Keamanan Akun.
 - **Keamanan akun**: ganti password (verifikasi password lama + kode
   pemulihan baru), ganti nama tampilan, kelola sesi, hapus akun. Tersedia
   untuk mahasiswa maupun dosen wali.
@@ -392,8 +391,6 @@ mahasiswa + gerbang URL).
   "📨 Kirim ke IP Semester".
 - **IP Semester**: tombol ☀️ Tambah Semester Antara, peringatan beban SKS
   (batas 24/20 dapat diubah di Pengaturan), dan penanda semester antara.
-- **Simulasi Ulang Nilai**: pilih mata kuliah dari data (bukan ketik bebas),
-  tampilkan perubahan IPK dan predikat.
 - **Data**: bagian "Cadangkan & pulihkan" (file `.mygpa`) dan peringatan
   penyimpanan sementara Streamlit Cloud. `reset_semua` kini membersihkan
   seluruh tabel akademik.

@@ -609,7 +609,7 @@ def hal_beranda() -> None:
 # ===========================================================================
 def hal_profil() -> None:
     st.title("👤 Profil")
-    st.caption("Isi profil singkat dan target IPK kamu.")
+    st.caption("Identitas akademik dan target IPK kamu.")
     profil = db.ambil_profil()
     if _peran_aktif != auth.PERAN_TAMU:
         st.markdown(
@@ -619,11 +619,41 @@ def hal_profil() -> None:
         if st.button("🔐 Keamanan Akun (ganti sandi)", key="profil_ke_akun"):
             st.switch_page(HALAMAN["🔐 Keamanan Akun"])
 
+    nama_lama = str(profil.get("nama") or "").strip()
+    fakultas_lama = str(profil.get("fakultas") or "").strip()
+    prodi_lama = str(profil.get("prodi") or "").strip()
+
+    def _bersihkan_kunci_form_profil() -> None:
+        for kunci in list(st.session_state.keys()):
+            if kunci == "profil_fakultas" or str(kunci).startswith("profil_prodi_"):
+                st.session_state.pop(kunci, None)
+
+    terisi = bool(nama_lama or fakultas_lama or prodi_lama)
+    sedang_edit = bool(st.session_state.get("profil_sedang_edit", False))
+
+    # Setelah profil terisi, tampilkan identitas yang tersimpan (bukan
+    # formulir kosong). Formulir hanya dibuka lewat tombol Edit Profile.
+    if terisi and not sedang_edit:
+        if st.button("Edit Profile", key="profil_edit", type="primary"):
+            _bersihkan_kunci_form_profil()
+            st.session_state["profil_sedang_edit"] = True
+            st.rerun()
+        st.subheader("Identitas")
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Nama", nama_lama or "-")
+        k2.metric("Fakultas", fakultas_lama or "-")
+        k3.metric("Program studi", prodi_lama or "-")
+        k4.metric("Target IPK", fmt(profil["target_ipk"]))
+        return
+
+    if terisi:
+        st.caption("Perbarui data lama lalu simpan untuk mengubah profil.")
+
     # Pilihan fakultas & prodi dari daftar UMS (calc.FAKULTAS_PRODI).
     daftar_fak = calc.daftar_fakultas()
-    fakultas_awal = (profil.get("fakultas") or "").strip()
-    if not fakultas_awal and profil["prodi"]:
-        fakultas_awal = calc.fakultas_dari_prodi(profil["prodi"])
+    fakultas_awal = fakultas_lama
+    if not fakultas_awal and prodi_lama:
+        fakultas_awal = calc.fakultas_dari_prodi(prodi_lama)
     opsi_fak = ["— Pilih fakultas —"] + daftar_fak
     idx_fak = opsi_fak.index(fakultas_awal) if fakultas_awal in opsi_fak else 0
 
@@ -632,7 +662,6 @@ def hal_profil() -> None:
     fakultas_dipilih = "" if fakultas == "— Pilih fakultas —" else fakultas
     daftar_prodi = (calc.daftar_prodi(fakultas_dipilih)
                     if fakultas_dipilih else [])
-    prodi_lama = (profil["prodi"] or "").strip()
     opsi_prodi = ["— Pilih program studi —"] + daftar_prodi
     if prodi_lama and prodi_lama not in daftar_prodi:
         # Data lama (atau prodi di luar daftar): tetap ditampilkan.
@@ -660,9 +689,15 @@ def hal_profil() -> None:
         db.simpan_profil(nama, prodi_dipilih, float(target_ipk),
                          fakultas=fakultas_dipilih)
         bersihkan_cache()
+        _bersihkan_kunci_form_profil()
+        st.session_state["profil_sedang_edit"] = False
         flash("sukses", "Profil berhasil disimpan.")
         st.rerun()
 
+    if terisi and st.button("Batal", key="profil_batal"):
+        _bersihkan_kunci_form_profil()
+        st.session_state["profil_sedang_edit"] = False
+        st.rerun()
 
 
 # ===========================================================================
@@ -1705,72 +1740,6 @@ def hal_dashboard() -> None:
 
 
 # ===========================================================================
-# HALAMAN: KONTRAK BELAJAR (fitur unik)
-# ===========================================================================
-def hal_kontrak_belajar() -> None:
-    st.title("🤝 Kontrak Belajar")
-    st.caption("Kesepakatan studi bersama dosen wali: pilih mata kuliah dan "
-               "target huruf, lalu minta dosen wali menyetujuinya lewat Meja "
-               "Perwalian. Kemajuan dihitung dari nilai aktual.")
-    skala = db.ambil_pengaturan()["skala"]
-    data_semester = db.ambil_semua_data()
-    if not data_semester:
-        st.info("Belum ada data semester. Isi nilai dulu di menu IP Semester.")
-        return
-    daftar_mk = []
-    for sm in data_semester:
-        for mk in sm.get("mk", []):
-            nama = mk.get("nama") or ""
-            if nama:
-                daftar_mk.append({"nama": nama, "semester": sm.get("nama", "-"),
-                                  "nilai": mk.get("nilai") or "-"})
-    if not daftar_mk:
-        st.info("Belum ada mata kuliah. Tambahkan di menu IP Semester.")
-        return
-    opsi_pilihan = calc.huruf_terurut(skala)[::-1]
-    df_kontrak = pd.DataFrame([
-        {"Mata kuliah": m["nama"], "Semester": m["semester"],
-         "Nilai sekarang": m["nilai"],
-         "Target huruf": "A" if m["nilai"] == "-" else m["nilai"]}
-        for m in daftar_mk]
-    )
-    df_edit = st.data_editor(
-        df_kontrak, hide_index=True, width="stretch", key="kontrak_editor",
-        column_config={
-            "Target huruf": st.column_config.SelectboxColumn(
-                "Target huruf", options=opsi_pilihan),
-        },
-        disabled=["Mata kuliah", "Semester", "Nilai sekarang"],
-    )
-    if st.button("💾 Simpan kontrak sebagai rencana", key="kontrak_simpan"):
-        rencana = [{"nama": r["Mata kuliah"], "sks": 3,
-                    "target_nilai": r["Target huruf"]}
-                   for r in df_edit.to_dict("records")]
-        db.ganti_rencana(rencana)
-        flash("sukses", "Kontrak belajar tersimpan sebagai rencana studi.")
-        st.rerun()
-
-    # hitung kemajuan
-    tercapai = 0
-    sudah_dinilai = 0
-    for r in df_edit.to_dict("records"):
-        if r["Nilai sekarang"] != "-":
-            sudah_dinilai += 1
-            if calc.bobot_dari(r["Nilai sekarang"], skala) >= calc.bobot_dari(r["Target huruf"], skala):
-                tercapai += 1
-    c1, c2, c3 = st.columns(3)
-    c1.metric("MK dalam kontrak", len(df_edit))
-    c2.metric("Sudah dinilai", sudah_dinilai)
-    c3.metric("Target tercapai", tercapai)
-    st.caption("Status persetujuan dosen wali terlihat di menu Meja Perwalian "
-               "setelah kamu menekan “Kirim ke dosen wali” di Skenario "
-               "Semester Depan.")
-
-    if st.button("📨 Kirim ke dosen wali (dari Skenario)", key="kontrak_ke_skenario"):
-        st.switch_page(HALAMAN["📊 Skenario Semester Depan"])
-
-
-# ===========================================================================
 # HALAMAN: RENCANA STUDI (RENCANA SEMESTER DEPAN)
 # ===========================================================================
 def hal_rencana_studi() -> None:
@@ -2119,90 +2088,6 @@ def hal_kesiapan_beasiswa() -> None:
 
 
 # ===========================================================================
-# HALAMAN: KARTU TERBANG & PETA PANAS PRIBADI
-# ===========================================================================
-def hal_kartu_terbang() -> None:
-    st.title("🎫 Kartu Terbang (Boarding Pass)")
-    st.caption("Ringkasan studi bergaya boarding pass yang bisa diunduh "
-               "sebagai HTML lalu dicetak/dibagikan tanpa memuat NIM lengkap.")
-    skala = db.ambil_pengaturan()["skala"]
-    data_semester = db.ambil_semua_data()
-    profil = db.ambil_profil()
-    cum = calc.ipk_kumulatif(data_semester, skala)
-    if cum["ipk"] is None:
-        st.info("Belum ada data nilai untuk membuat kartu.")
-        return
-    ipk = cum["ipk"]
-    predikat = calc.predikat_dari_ipk(ipk)
-    target = float(profil.get("target_ipk") or 0)
-    nama = profil.get("nama") or "Mahasiswa"
-    prodi = profil.get("prodi") or "-"
-    html = f"""<!doctype html><html lang="id"><head><meta charset="utf-8">
-<title>Kartu Terbang MyGPA</title>
-<style>
-body{{font-family:Segoe UI,Arial,sans-serif;background:#eef6ff;padding:24px}}
-.card{{max-width:760px;margin:auto;background:linear-gradient(135deg,#0b4f8a,#1f7ae0);
-border-radius:18px;color:white;padding:26px;box-shadow:0 16px 32px rgba(0,0,0,.15)}}
-.row{{display:flex;justify-content:space-between;margin-top:14px}}
-.big{{font-size:42px;font-weight:800;margin:0}} .label{{font-size:12px;opacity:.8}}
-.code{{font-family:monospace;background:rgba(255,255,255,.15);padding:8px 14px;border-radius:8px}}
-</style></head><body>
-<div class="card">
- <div style="display:flex;justify-content:space-between;align-items:center">
-  <h2 style="margin:0">MyGPA · Boarding Pass Akademik</h2>
-  <span class="code">GATE {predikat}</span>
- </div>
- <div class="row"><div><div class="label">NAMA</div><div>{nama}</div></div>
- <div><div class="label">PRODI</div><div>{prodi}</div></div>
- <div><div class="label">TUJUAN</div><div>LULUS</div></div></div>
- <div class="row">
-  <div><div class="label">IPK</div><div class="big">{calc.format_angka(ipk)}</div></div>
-  <div><div class="label">TARGET IPK</div><div class="big">{calc.format_angka(target)}</div></div>
-  <div><div class="label">SKS</div><div class="big">{cum['total_sks']:g}</div></div>
- </div>
- <div class="row"><div><div class="label">PREDIKAT</div><div>{predikat}</div></div>
- <div><div class="label">DIBUAT</div><div>{__import__('datetime').datetime.now().strftime('%d %b %Y')}</div></div></div>
-</div></body></html>"""
-    st.download_button("⬇️ Unduh Kartu Terbang (HTML)", data=html.encode("utf-8"),
-                       file_name="kartu_terbang_mygpa.html", mime="text/html",
-                       key="kartu_unduh")
-    st.caption("Buka file HTML di browser lalu tekan Ctrl+P untuk mencetak.")
-
-
-def hal_peta_panas_pribadi() -> None:
-    st.title("🌡️ Peta Panas Pribadi")
-    st.caption("Suhu belajarmu: kisi mata kuliah × semester dengan warna "
-               "nilai. Klik legenda untuk melihat rentang nilainya.")
-    skala = db.ambil_pengaturan()["skala"]
-    data_semester = db.ambil_semua_data()
-    baris = []
-    for sm in data_semester:
-        for mk in sm.get("mk", []):
-            nilai = str(mk.get("nilai") or "-")
-            bobot = calc.bobot_dari(nilai, skala)
-            if bobot is None:
-                continue
-            baris.append({"Mata Kuliah": mk.get("nama") or "-",
-                          "Semester": sm.get("nama", "-"),
-                          "Nilai": nilai, "Bobot": bobot})
-    if not baris:
-        st.info("Belum ada nilai untuk peta panas.")
-        return
-    df = pd.DataFrame(baris)
-    peta = (alt.Chart(df).mark_rect().encode(
-        x=alt.X("Semester:N", title="Semester"),
-        y=alt.Y("Mata Kuliah:N", title="Mata kuliah"),
-        color=alt.Color("Bobot:Q", scale=alt.Scale(domain=[0, 4],
-                                                    range=["#fee2e2", "#fef9c3", "#bbf7d0", "#2563eb"]),
-                        legend=alt.Legend(title="Bobot nilai (0–4)")),
-        tooltip=["Mata Kuliah", "Semester", "Nilai", "Bobot"],
-    ).properties(height=max(260, 26 * len(df["Mata Kuliah"].unique()))))
-    st.altair_chart(peta, use_container_width=True)
-    st.caption("Warna biru = nilai tinggi; merah = nilai rendah. Geser kursor "
-               "untuk melihat detail tiap kotak.")
-
-
-# ===========================================================================
 # NAVIGASI UTAMA
 # ===========================================================================
 # Halaman "segera hadir" untuk menu yang belum dibuat.
@@ -2484,62 +2369,6 @@ def hal_skenario() -> None:
 
     _panel_kirim_rencana_ke_dosen(dosen_page, calc, db, perwalian, skala,
                                   sks_depan, ip_skenario)
-
-
-def hal_ulang_nilai() -> None:
-    st.title("🔁 Simulasi Ulang Nilai")
-    st.caption("Pilih mata kuliah dari data tersimpan, lalu pilih nilai "
-               "barunya. Hasil ini hanya simulasi dan tidak mengubah data.")
-    skala = db.ambil_pengaturan()["skala"]
-    data_semester = db.ambil_semua_data()
-    opsi = opsi_nilai(skala, dengan_kosong=False)
-
-    # peta MK unik (nama tampil + semester terakhir)
-    mk_map = {}
-    for sm in data_semester:
-        for mk in sm.get("mk", []):
-            nm = calc.normalisasi_nama(mk.get("nama"))
-            if not nm:
-                continue
-            mk_map[nm] = (mk.get("nama"), sm.get("nama", ""), mk.get("nilai"))
-    if not mk_map:
-        st.info("Belum ada mata kuliah di data. Isi nilai dulu di menu "
-                "IP Semester.")
-        return
-    label_map = {f"{v[0]} — {v[1]} (nilai {v[2]})": k
-                 for k, v in sorted(mk_map.items())}
-    pilih = st.selectbox("Mata kuliah", list(label_map.keys()),
-                         key="ulang_pilih_mk")
-    nama_mk = mk_map[label_map[pilih]][0]
-    c1, c2 = st.columns(2)
-    nilai_baru = c1.selectbox("Nilai baru", opsi, key="ulang_nilai_baru")
-    target_ipk = float(db.ambil_profil().get("target_ipk") or 0)
-    st.caption("Simulasi memakai nilai percobaan terakhir; nilai lama tidak "
-               "diubah.")
-
-    hasil = calc.ipk_jika_diulang(data_semester, nama_mk, nilai_baru, skala)
-    if not hasil["ditemukan"]:
-        st.warning(hasil["pesan"])
-        if hasil["ipk_sekarang"] is not None:
-            st.metric("IPK sekarang", calc.format_angka(hasil["ipk_sekarang"], 2))
-    else:
-        k1, k2, k3 = st.columns(3)
-        k1.metric("IPK sekarang", calc.format_angka(hasil["ipk_sekarang"], 2))
-        k2.metric("IPK jika diulang", calc.format_angka(hasil["ipk_diulang"], 2))
-        selisih = (hasil["ipk_diulang"] - hasil["ipk_sekarang"]
-                   if hasil["ipk_sekarang"] is not None else None)
-        k3.metric("Perubahan", (f"{selisih:+.2f}" if selisih is not None else "-"))
-        pred_sebelum = calc.predikat_dari_ipk(hasil["ipk_sekarang"])
-        pred_sesudah = calc.predikat_dari_ipk(hasil["ipk_diulang"])
-        st.caption(f"Predikat: {pred_sebelum} → {pred_sesudah}" +
-                   (f" · target IPK {target_ipk:.2f}" if target_ipk else ""))
-        if hasil["jumlah_kemunculan"] > 1:
-            st.caption(f"Mata kuliah ini muncul {hasil['jumlah_kemunculan']} kali "
-                       f"di data; yang dipakai adalah percobaan terakhir "
-                       f"({hasil['semester_terakhir']}, nilai lama "
-                       f"{hasil.get('nilai_lama') or '-'}). Data tidak diubah.")
-        st.caption("Catatan aturan kampus: aplikasi memakai aturan percobaan "
-                   "terakhir (nilai baru menggantikan nilai lama).")
 
 
 def _simpan_kembali_ke_ip(data_semester: list[dict], nama_mk: str,
@@ -3307,10 +3136,8 @@ GRUP_MENU = {
     "Rencana": [
         ("🧪 Simulasi What-if", hal_simulasi),
         ("📊 Skenario Semester Depan", hal_skenario),
-        ("🔁 Simulasi Ulang Nilai", hal_ulang_nilai),
         ("🎯 Target Saya", hal_target),
         ("🗓️ Rencana Studi", hal_rencana_studi),
-        ("🤝 Kontrak Belajar", hal_kontrak_belajar),
         ("📊 Statistik Nilai", hal_statistik),
     ],
     "Lainnya": [
@@ -3319,8 +3146,6 @@ GRUP_MENU = {
         ("🎓 Syarat Lulus UMS", hal_syarat_lulus),
         ("📜 KHS & Transkrip", hal_khs_transkrip),
         ("💰 Kesiapan Beasiswa", hal_kesiapan_beasiswa),
-        ("🎫 Kartu Terbang", hal_kartu_terbang),
-        ("🌡️ Peta Panas Pribadi", hal_peta_panas_pribadi),
         ("⚙️ Pengaturan", hal_pengaturan),
         ("💾 Data", hal_data),
         ("🔐 Keamanan Akun", hal_keamanan_akun),
@@ -3337,18 +3162,14 @@ SLUG_HALAMAN = {
     "🧮 Nilai Akhir": "nilai-akhir",
     "🧪 Simulasi What-if": "simulasi-what-if",
     "📊 Skenario Semester Depan": "skenario-semester-depan",
-    "🔁 Simulasi Ulang Nilai": "simulasi-ulang-nilai",
     "🎯 Target Saya": "target-saya",
     "🗓️ Rencana Studi": "rencana-studi",
-    "🤝 Kontrak Belajar": "kontrak-belajar",
     "📊 Statistik Nilai": "statistik-nilai",
     "🏫 Kelas Bimbingan": "kelas-bimbingan",
     "📨 Meja Perwalian": "meja-perwalian",
     "🎓 Syarat Lulus UMS": "syarat-lulus-ums",
     "📜 KHS & Transkrip": "khs-transkrip",
     "💰 Kesiapan Beasiswa": "kesiapan-beasiswa",
-    "🎫 Kartu Terbang": "kartu-terbang",
-    "🌡️ Peta Panas Pribadi": "peta-panas-pribadi",
     "⚙️ Pengaturan": "pengaturan",
     "💾 Data": "data",
     "🔐 Keamanan Akun": "keamanan-akun",
