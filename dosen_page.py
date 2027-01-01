@@ -269,8 +269,298 @@ body:has(.st-key-dosen_shell) [data-testid="stSidebar"] .stButton > button[kind=
 </style>"""
 
 
+CSS_IDENTITAS_DOSEN = """<style>
+/* ===================================================================
+   IDENTITAS VISUAL SISI DOSEN WALI (teal gelap) — sengaja dibedakan
+   total dari tema biru cerah mahasiswa: sidebar gelap, banner teal,
+   kartu metrik, form, tabel, tab, dan pautan memakai nuansa teal.
+   Semua aturan dibatasi body:has(.st-key-dosen_shell) agar halaman
+   mahasiswa & mode tamu tidak berubah sama sekali.
+   =================================================================== */
+/* ---------- Banner teal khas dosen ---------- */
+.dosen-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.9rem;
+    flex-wrap: wrap;
+    background: linear-gradient(120deg, #064e3b 0%, #0d9488 55%, #14b8a6 100%);
+    border: 1px solid #0f766e;
+    border-radius: 16px;
+    padding: 0.9rem 1.1rem;
+    margin-bottom: 0.9rem;
+    box-shadow: 0 16px 32px -22px rgba(4, 47, 46, 0.85);
+}
+.dosen-banner-kiri {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+.dosen-banner-ikon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.6rem;
+    height: 2.6rem;
+    border-radius: 12px;
+    background: #ffffff;
+    font-size: 1.35rem;
+    flex: 0 0 auto;
+}
+.dosen-banner-kicker {
+    font-size: 0.66rem;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    color: #99f6e4;
+}
+.dosen-banner-judul {
+    font-size: 1.12rem;
+    font-weight: 800;
+    color: #ffffff;
+    line-height: 1.2;
+}
+.dosen-banner-sub {
+    font-size: 0.8rem;
+    color: #ccfbf1;
+    line-height: 1.3;
+}
+.dosen-banner-chip {
+    display: inline-block;
+    padding: 0.28rem 0.7rem;
+    border-radius: 999px;
+    background: #ffffff;
+    color: #115e59;
+    font-size: 0.74rem;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+/* ---------- Sidebar dosen gelap teal (mahasiswa tetap cerah) ---------- */
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] {
+    background: linear-gradient(180deg, #042f2e 0%, #115e59 52%, #0f766e 100%) !important;
+    border-right: 1px solid #134e4a !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] h1,
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] h2,
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] h3,
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] strong {
+    color: #ecfeff !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] strong {
+    display: block;
+    font-size: 0.7rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #5eead4 !important;
+    margin-top: 0.9rem;
+    margin-bottom: 0.1rem;
+    padding-bottom: 0.25rem;
+    border-bottom: 1px dashed rgba(153, 246, 228, 0.35);
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] .stCaption,
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] [data-testid="stCaptionContainer"],
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {
+    color: #a7f3d0 !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] label,
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {
+    color: #99f6e4 !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] [data-baseweb="input"] > div {
+    background: rgba(4, 47, 46, 0.55) !important;
+    border: 1px solid rgba(94, 234, 212, 0.45) !important;
+    border-radius: 12px !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] [data-baseweb="input"] input {
+    color: #ecfeff !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] [data-baseweb="input"] input::placeholder {
+    color: #99f6e4 !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] .stButton > button,
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] .stButton > button[kind="secondary"] {
+    background: rgba(255, 255, 255, 0.08) !important;
+    border: 1px solid rgba(94, 234, 212, 0.35) !important;
+    color: #ecfeff !important;
+    font-weight: 700 !important;
+    text-align: left !important;
+    justify-content: flex-start !important;
+    box-shadow: none !important;
+    transform: none !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] .stButton > button p,
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] .stButton > button span,
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] [data-baseweb="button"] p {
+    color: #ecfeff !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] .stButton > button:hover,
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] .stButton > button[kind="secondary"]:hover {
+    background: rgba(20, 184, 166, 0.30) !important;
+    border-color: #5eead4 !important;
+    color: #ffffff !important;
+    box-shadow: none !important;
+    transform: none !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] .stButton > button:hover p,
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] .stButton > button:hover span {
+    color: #ffffff !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] .stButton > button[kind="primary"] {
+    background: linear-gradient(135deg, #14b8a6, #facc15) !important;
+    border: 0 !important;
+    color: #042f2e !important;
+    text-align: center !important;
+    justify-content: center !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] hr {
+    border-color: rgba(153, 246, 228, 0.28) !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stSidebar"] [data-testid="stSidebarHeader"] {
+    background: transparent !important;
+}
+/* Logo UMS di sidebar dosen diberi kartu putih agar terbaca di latar gelap. */
+body:has(.st-key-dosen_shell) .st-key-dosen_sidebar_logo {
+    background: #ffffff;
+    border-radius: 14px;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid rgba(153, 246, 228, 0.65);
+    box-shadow: 0 8px 20px -12px rgba(0, 0, 0, 0.5);
+    margin-bottom: 0.35rem;
+}
+body:has(.st-key-dosen_shell) .st-key-dosen_sidebar_logo img {
+    display: block;
+    margin: 0 auto;
+}
+
+/* ---------- Badge dosen di sidebar ---------- */
+body:has(.st-key-dosen_shell) .dosen-badge {
+    background: #99f6e4 !important;
+    color: #042f2e !important;
+    border: 1px solid #5eead4 !important;
+}
+
+/* ---------- Judul & permukaan utama halaman dosen ---------- */
+body:has(.st-key-dosen_shell) h1 {
+    color: #115e59 !important;
+    border-left: 6px solid #14b8a6;
+    padding-left: 0.65rem;
+    line-height: 1.25;
+}
+body:has(.st-key-dosen_shell) h2,
+body:has(.st-key-dosen_shell) h3 {
+    color: #0f766e !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stMetric"] {
+    background: linear-gradient(150deg, #ffffff 0%, #e6fffb 100%) !important;
+    border: 1px solid #99f6e4 !important;
+    box-shadow: 0 12px 24px -20px rgba(4, 47, 46, 0.6) !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stMetricLabel"] {
+    color: #115e59 !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stMetricValue"] {
+    color: #042f2e !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stVerticalBlockBorderWrapper"] {
+    border-color: #99f6e4 !important;
+    background: rgba(255, 255, 255, 0.9) !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stExpander"] {
+    border-color: #99f6e4 !important;
+    background: #f0fdfa !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stForm"] {
+    background: rgba(255, 255, 255, 0.92) !important;
+    border: 1px solid #99f6e4 !important;
+}
+body:has(.st-key-dosen_shell) [data-baseweb="input"] > div,
+body:has(.st-key-dosen_shell) [data-baseweb="select"] > div,
+body:has(.st-key-dosen_shell) [data-baseweb="textarea"] > div {
+    border-color: #5eead4 !important;
+    background: #ffffff !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stDataFrame"] {
+    border: 1px solid #99f6e4 !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stAlert"] {
+    border-left: 4px solid #0d9488;
+}
+body:has(.st-key-dosen_shell) [data-testid="stMain"] .stTabs [data-baseweb="tab"] {
+    background: #ccfbf1 !important;
+    color: #115e59 !important;
+    border: 1px solid #5eead4 !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stMain"] .stTabs [data-baseweb="tab"][aria-selected="true"] {
+    background: linear-gradient(135deg, #0f766e, #14b8a6) !important;
+    color: #ffffff !important;
+    border-color: transparent !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stMain"] .stTabs [data-baseweb="tab"][aria-selected="true"] p {
+    color: #ffffff !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stMain"] .stButton > button:not([kind="primary"]),
+body:has(.st-key-dosen_shell) [data-testid="stMain"] .stDownloadButton > button:not([kind="primary"]) {
+    background: #ffffff !important;
+    border-color: #5eead4 !important;
+    color: #115e59 !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stMain"] .stButton > button:not([kind="primary"]):hover,
+body:has(.st-key-dosen_shell) [data-testid="stMain"] .stDownloadButton > button:not([kind="primary"]):hover {
+    background: #ccfbf1 !important;
+    border-color: #0d9488 !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stMain"] .stButton > button[kind="primary"],
+body:has(.st-key-dosen_shell) [data-testid="stMain"] .stDownloadButton > button[kind="primary"],
+body:has(.st-key-dosen_shell) [data-testid="stMain"] [data-testid="stFormSubmitButton"] > button {
+    background: linear-gradient(135deg, #0d9488, #14b8a6) !important;
+    border: 0 !important;
+    color: #ffffff !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stMain"] .stProgress > div > div > div > div {
+    background: linear-gradient(90deg, #0d9488, #5eead4) !important;
+}
+body:has(.st-key-dosen_shell) [data-testid="stMain"] .stProgress > div > div > div {
+    background: #ccfbf1 !important;
+}
+/* Latar halaman dosen: gradasi teal-hati + pola halus, beda dari mahasiswa */
+body:has(.st-key-dosen_shell) .stApp {
+    background:
+        radial-gradient(1000px 520px at 6% -10%, rgba(20, 184, 166, 0.22), transparent 62%),
+        radial-gradient(900px 480px at 100% 0%, rgba(13, 148, 136, 0.18), transparent 58%),
+        linear-gradient(180deg, #ecfdf9 0%, #d7f7f0 50%, #effbf9 100%) !important;
+}
+body:has(.st-key-dosen_shell) .stApp::before {
+    background: linear-gradient(90deg, #0f766e, #14b8a6 50%, #facc15) !important;
+    height: 5px !important;
+}
+/* Baris informasi fitur di Beranda dosen (pengganti hero mahasiswa) */
+.dosen-info-strip {
+    border: 1px dashed #5eead4;
+    background: #f0fdfa;
+    color: #115e59;
+    border-radius: 12px;
+    padding: 0.6rem 0.8rem;
+    font-size: 0.86rem;
+    line-height: 1.45;
+}
+/* Tombol di kolom kartu Beranda dosen: teks boleh 2 baris, tidak ellipsis. */
+body:has(.st-key-dosen_shell) [data-testid="stMain"] [data-testid="stColumn"] .stButton > button {
+    white-space: normal !important;
+    line-height: 1.2 !important;
+    font-size: 0.76rem !important;
+    padding: 0.35rem 0.45rem !important;
+    min-height: 0 !important;
+    text-align: center !important;
+    justify-content: center !important;
+}
+</style>"""
+
+
 def pasang_gaya_dosen() -> None:
     st.markdown(css_dosen(), unsafe_allow_html=True)
+    st.markdown(CSS_IDENTITAS_DOSEN, unsafe_allow_html=True)
 
 
 def catatan_resmi() -> None:
@@ -540,7 +830,7 @@ def hal_beranda_dosen(dosen: str, nama: str) -> None:
     st.markdown(
         f'<div class="dosen-hero">'
         f'<div class="dosen-hero-sapaan">{sapaan}, {nama_tampil}</div>'
-        f'<div class="dosen-hero-judul">Beranda Dosen Wali</div>'
+        f'<div class="dosen-hero-judul">Pusat Kendali Perwalian</div>'
         f'<div class="dosen-hero-sub">Pusat kendali perwalian akademik — '
         f'pantau kelas, lampu akademik, rencana studi, dan tindak lanjut '
         f'mahasiswa bimbinganmu.</div></div>',

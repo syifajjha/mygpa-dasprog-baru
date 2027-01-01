@@ -172,10 +172,19 @@ hijau teal dan badge **DOSEN WALI · PANEL PERWALIAN** di sidebar:
 | | 🔐 Keamanan Akun | Ganti sandi, nama, sesi, hapus akun |
 
 **Pembeda mahasiswa vs dosen:** beranda mahasiswa memakai hero biru
-"Beranda Mahasiswa", sidebar berbadge **MAHASISWA · RUANG BELAJAR**, dan menu
-berisi fitur belajar (IP, IPK, nilai akhir, simulasi, rencana, KHS, dst.).
-Beranda dosen memakai hero teal "Beranda Dosen Wali" sebagai pusat kendali
-perwalian (kelas, lampu akademik, meja perwalian, catatan, tindak lanjut).
+"Beranda Mahasiswa", sidebar cerah berbadge **MAHASISWA · RUANG BELAJAR**,
+banner gambar MyGPA, dan menu berisi fitur belajar (IP, IPK, nilai akhir,
+simulasi, rencana, KHS, dst.). Sisi dosen wali memakai identitas visual
+tersendiri yang dibedakan total:
+- **Banner teal dosen** (`MyGPA · Perwalian Akademik`) menggantikan banner
+  gambar mahasiswa;
+- **Sidebar gelap teal** dengan logo UMS di kartu putih dan badge
+  **DOSEN WALI · PANEL PERWALIAN**;
+- **Latar halaman teal**, judul beraksen garis teal, kartu metrik/form/tabel/
+  tab/tombol/progress bar bernuansa teal — bukan biru mahasiswa;
+- **Beranda dosen** berupa pusat kendali perwalian (sapaan waktu, hero teal
+  "Pusat Kendali Perwalian", 6 kartu perhatian, aksi cepat, ringkas kelas,
+  aktivitas, kiriman, tindak lanjut).
 
 Semua halaman dosen menampilkan catatan:
 *"Data diisi sendiri oleh mahasiswa, bukan data resmi BAAK. Jangan

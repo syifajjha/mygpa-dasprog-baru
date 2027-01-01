@@ -1818,9 +1818,9 @@ def kelas_mahasiswa(nim: str, db_path=None) -> list[dict]:
 
 def catat_jejak_akses(dosen: str, mahasiswa: str, halaman: str,
                       db_path=None) -> None:
-    """Mencatat setiap pembukaan data mahasiswa oleh dosen."""
-    from datetime import datetime, timezone
-    waktu = datetime.now(timezone.utc).isoformat()
+    """Mencatat setiap pembukaan data mahasiswa oleh dosen (waktu lokal)."""
+    from datetime import datetime
+    waktu = datetime.now().astimezone().isoformat()
     with koneksi(db_path) as conn:
         conn.execute(
             "INSERT INTO jejak_akses (dosen, mahasiswa, halaman, waktu) "

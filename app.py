@@ -88,6 +88,27 @@ def tampilkan_header() -> None:
     if os.path.exists(HEADER_IMAGE):
         with st.container(key="banner_mygpa"):
             st.image(HEADER_IMAGE, width="stretch")
+def tampilkan_header_dosen() -> None:
+    """Banner khusus sisi DOSEN WALI (teal), berbeda dari banner mahasiswa.
+
+    Sisi dosen memakai pita HTML/CSS sendiri (bukan gambar banner MyGPA yang
+    sama dengan mahasiswa) supaya identitas visual peran langsung terlihat.
+    """
+    st.markdown(
+        '<div class="dosen-banner">'
+        '<div class="dosen-banner-kiri">'
+        '<span class="dosen-banner-ikon">🧑‍🏫</span>'
+        '<div>'
+        '<div class="dosen-banner-kicker">PANEL DOSEN WALI</div>'
+        '<div class="dosen-banner-judul">MyGPA · Perwalian Akademik</div>'
+        '<div class="dosen-banner-sub">Kelas bimbingan · Lampu akademik · '
+        'Meja perwalian · Lembar bimbingan</div>'
+        '</div></div>'
+        '<span class="dosen-banner-chip">Mode Dosen Wali</span>'
+        '</div>',
+        unsafe_allow_html=True)
+
+
 
 # ---------------------------------------------------------------------------
 # TEMA WARNA CERAH & PENGATURAN JARAK (CSS)
@@ -3627,7 +3648,8 @@ if _peran_aktif == auth.PERAN_DOSEN:
         dosen_page.pasang_gaya_dosen()
         dosen_page.pasang_css_hp()
         if os.path.exists(SIDEBAR_LOGO_UMS):
-            st.sidebar.image(SIDEBAR_LOGO_UMS, width="stretch")
+            with st.sidebar.container(key="dosen_sidebar_logo"):
+                st.image(SIDEBAR_LOGO_UMS, width="stretch")
         st.sidebar.markdown(
             "<div class='dosen-badge'>DOSEN WALI · PANEL PERWALIAN</div>",
             unsafe_allow_html=True)
@@ -3674,7 +3696,7 @@ if _peran_aktif == auth.PERAN_DOSEN:
             peta_navigasi_dosen,
             position="hidden",
         )
-        tampilkan_header()
+        tampilkan_header_dosen()
         pesan_flash()
         halaman_dosen.run()
     st.stop()
