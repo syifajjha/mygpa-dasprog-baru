@@ -22,6 +22,7 @@ import auth
 import calc
 import db
 import lampu
+import waktu
 
 # Kode kelas: 6 karakter huruf kapital & angka TANPA karakter ambigu
 # (0, O, 1, I).
@@ -65,19 +66,11 @@ def _path_data_mahasiswa(nim: str, db_path=None) -> Path:
 
 
 def _sekarang() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    return waktu.sekarang_wib().isoformat(timespec="seconds")
 
 
 def _format_waktu(teks: str | None) -> str:
-    if not teks:
-        return "-"
-    try:
-        dt = datetime.fromisoformat(str(teks))
-        if dt.tzinfo is not None:
-            dt = dt.astimezone()
-        return dt.strftime("%d/%m/%Y %H:%M")
-    except ValueError:
-        return str(teks)
+    return waktu.format_waktu_wib(teks)
 
 
 # ---------------------------------------------------------------------------
@@ -360,7 +353,8 @@ def _baca_mahasiswa(nim: str, db_path=None) -> dict:
         "checklist": {c["kode"]: c for c in db.ambil_checklist(path_mhs)},
         "tugas_akhir": db.ambil_tugas_akhir(path_mhs),
         "waktu_pembaruan": datetime.fromtimestamp(
-            path_mhs.stat().st_mtime).isoformat(timespec="seconds"),
+            path_mhs.stat().st_mtime, tz=waktu.WIB).isoformat(
+                timespec="seconds"),
     }
 
 

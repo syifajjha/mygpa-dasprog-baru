@@ -168,7 +168,9 @@ def test_pdf_rekap_berjudul_dan_berisi_data():
     assert "Budi" in teks
     assert "Teknik Informatika" in teks
     assert "Tanggal cetak" in teks
-    assert datetime.now().strftime("%d-%m-%Y") in teks
+    import waktu
+    assert waktu.sekarang_wib().strftime("%d-%m-%Y") in teks
+    assert "WIB" in teks
     assert "Semester 1" in teks and "Semester 2" in teks
     assert "Algoritma" in teks and "Struktur Data" in teks
     assert "IP Semester" in teks and "Rekap per semester" in teks
@@ -203,11 +205,27 @@ def test_pdf_nama_karakter_khusus_dan_tanpa_rusak():
     assert "Rekap Akademik My GPA" in teks
 
 
-def _app_tamu(at):
-    """Tandai sesi sebagai tamu (melewati halaman masuk)."""
+NIM_UJI = "L300260046"
+
+
+def _app_login(at, db_path):
+    """Siapkan akun mahasiswa uji lalu tandai sesi sudah login."""
+    import auth
+    import db as _db
+
+    os.environ["MYGPA_DB"] = str(db_path)
+    if "db" in sys.modules:
+        from pathlib import Path as _Path
+        sys.modules["db"].DB_PATH = _Path(db_path)
+        sys.modules["db"].atur_db_aktif(None)
+    store = auth.SQLiteAuthStore(db_path)
+    auth.siapkan_tabel(store)
+    if not store.ambil_akun("Mahasiswa", NIM_UJI):
+        auth.buat_akun("Mahasiswa", NIM_UJI, "Budi", "rahasia123",
+                       store=store)
     at.session_state["auth_pengguna"] = {
-        "id": "tamu", "nama": "Tamu", "peran": "Tamu"}
-    return at
+        "id": NIM_UJI, "nama": "Budi", "peran": "Mahasiswa"}
+    return _db.path_data_akun("Mahasiswa", NIM_UJI)
 
 
 def test_app_tidak_menampilkan_header_dihapus():
@@ -229,7 +247,7 @@ def test_app_tidak_menampilkan_header_dihapus():
                    "nav_ip-semester", "nav_ipk-kumulatif",
                    "nav_nilai-akhir", "nav_pengaturan", "nav_data"):
         at = AppTest.from_file(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py"), default_timeout=30)
-        _app_tamu(at)
+        _app_login(at, db_path)
         at.run()
         if tombol != "nav_beranda":
             at.sidebar.button(key=tombol).click().run()
@@ -255,22 +273,79 @@ def test_app_tidak_menampilkan_header_dihapus():
 
 
 def _jalankan_halaman_data(db_path):
-    """Buka app lalu berpindah ke menu Data."""
+    """Buka app (sudah login) lalu berpindah ke menu Data."""
+    import db as _db
     from pathlib import Path as _Path
     os.environ["MYGPA_DB"] = db_path
     if "db" in sys.modules:
         sys.modules["db"].DB_PATH = _Path(db_path)
+        sys.modules["db"].atur_db_aktif(None)
     from streamlit.testing.v1 import AppTest
 
     app_path = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "app.py")
     at = AppTest.from_file(app_path, default_timeout=30)
-    _app_tamu(at)
+    db_akun = _app_login(at, db_path)
+    at.run()
+    # Pindahkan data yang sudah disiapkan di db_path ke database akun.
+    _salin_isian_ke_akun(_Path(db_path), db_akun)
     at.run()
     at.sidebar.button(key="nav_data").click().run()
     assert not at.exception, at.exception
     return at
+
+
+def _salin_isian_ke_akun(sumber, tujuan):
+    """Menyalin profil/semester yang disiapkan uji ke database akun."""
+    import sqlite3
+    import db as _db
+    _db.siapkan_database(tujuan)
+    _db.siapkan_tabel_studi(tujuan)
+    _db.siapkan_tabel_rencana(tujuan)
+    _db.siapkan_tabel_batas_sks(tujuan)
+    _db.siapkan_kolom_target(tujuan)
+    _db.siapkan_kolom_syarat_lulus(tujuan)
+    _db.siapkan_tabel_checklist(tujuan)
+    _db.siapkan_tabel_tugas_akhir(tujuan)
+    if not str(sumber) or not os.path.exists(str(sumber)):
+        return
+    conn = sqlite3.connect(str(sumber))
+    conn.row_factory = sqlite3.Row
+    try:
+        tabel = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if "profil" not in tabel:
+            return
+        row = conn.execute("SELECT * FROM profil WHERE id = 1").fetchone()
+        if row and (str(row["nama"] or "").strip()
+                    or str(row["prodi"] or "").strip()):
+            _db.simpan_profil(row["nama"], row["prodi"],
+                              float(row["target_ipk"] or 3.5),
+                              fakultas=(row["fakultas"]
+                                        if "fakultas" in row.keys() else ""),
+                              db_path=tujuan)
+        if "semester" not in tabel or "mata_kuliah" not in tabel:
+            return
+        for sem in conn.execute(
+                "SELECT id, nama, jenis FROM semester ORDER BY urutan, id"
+        ).fetchall():
+            sem_id = None
+            for s in _db.ambil_semester(tujuan):
+                if s["nama"] == sem["nama"]:
+                    sem_id = s["id"]
+                    break
+            if sem_id is None:
+                sem_id = _db.tambah_semester(
+                    sem["nama"], db_path=tujuan,
+                    jenis=(sem["jenis"] if "jenis" in sem.keys() else "biasa"))
+            for mk in conn.execute(
+                    "SELECT nama, sks, nilai FROM mata_kuliah "
+                    "WHERE semester_id = ?", (sem["id"],)).fetchall():
+                _db.tambah_mata_kuliah(sem_id, mk["nama"], mk["sks"],
+                                       mk["nilai"], db_path=tujuan)
+    finally:
+        conn.close()
 
 
 def _gabung_teks_halaman(at):

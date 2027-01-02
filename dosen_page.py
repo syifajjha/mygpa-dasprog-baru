@@ -12,7 +12,6 @@ mahasiswa (sidebar dengan kotak cari menu, grup menu, tombol kartu putih).
 from __future__ import annotations
 
 import os
-from datetime import datetime
 
 import altair as alt
 import pandas as pd
@@ -23,6 +22,7 @@ import db
 import kelas
 import lampu
 import ui_komponen
+import waktu
 
 # ---------------------------------------------------------------------------
 # KONSTANTA & GAYA
@@ -819,11 +819,7 @@ def hal_kelas_bimbingan(nim: str) -> None:
 # ===========================================================================
 def hal_beranda_dosen(dosen: str, nama: str) -> None:
     """Beranda Dosen Wali — pusat kendali harian perwalian akademik."""
-    jam = datetime.now().hour
-    sapaan = ("Selamat pagi" if 4 <= jam < 11 else
-              "Selamat siang" if 11 <= jam < 15 else
-              "Selamat sore" if 15 <= jam < 18 else
-              "Selamat malam")
+    sapaan = waktu.sapaan_sesuai_waktu().rstrip(",")
     profil = db.ambil_profil_dosen(dosen)
     nama_tampil = profil.get("nama") or nama or dosen
 
@@ -965,8 +961,8 @@ def hal_beranda_dosen(dosen: str, nama: str) -> None:
                               f"({k.get('status')})"))
     except Exception:
         pass
-    for waktu, teks in sorted(aktivitas, reverse=True)[:5]:
-        st.markdown(f"- {teks} · {waktu}")
+    for waktu_tampil, teks in sorted(aktivitas, reverse=True)[:5]:
+        st.markdown(f"- {teks} · {waktu_tampil}")
     if not aktivitas:
         st.caption("Belum ada aktivitas tercatat. Aktivitas muncul setelah "
                    "mahasiswa mengirim rencana atau Anda menulis catatan.")
@@ -981,7 +977,7 @@ def hal_beranda_dosen(dosen: str, nama: str) -> None:
             "NIM": t.get("nim"),
             "Isi": t.get("isi"),
             "Status": t.get("status"),
-            "Tenggat": t.get("tenggat") or "-",
+            "Tenggat": t.get("tenggat_tampil") or "-",
         } for t in belum[:8]]), hide_index=True, width="stretch")
         if st.button("Buka Catatan & Tindak Lanjut",
                      key="dosen_beranda_buka_tindak", type="secondary"):
@@ -1037,7 +1033,8 @@ def hal_profil_dosen(dosen: str, nama: str = "") -> None:
         st.subheader("Identitas dosen wali")
         tampilkan_profil_dosen(dosen)
         if profil.get("diperbarui"):
-            st.caption(f"Terakhir diperbarui: {profil['diperbarui']}")
+            st.caption("Terakhir diperbarui: "
+                       f"{waktu.format_waktu_wib(profil['diperbarui'])}")
         return
 
     if terisi:
@@ -2167,7 +2164,7 @@ def hal_lembar_bimbingan(dosen: str) -> None:
         st.download_button(
             "⬇️ Unduh Lembar Bimbingan (.pdf)",
             data=isi_pdf,
-            file_name=f"lembar_bimbingan_{data['nim']}.pdf",
+            file_name=f"lembar_bimbingan_{data['nim']}_{waktu.stempel_berkas()}.pdf",
             mime="application/pdf",
             key="dosen_unduh_lembar",
             width="stretch",
@@ -2549,7 +2546,7 @@ def hal_catatan_tindak_lanjut(dosen: str) -> None:
                 st.markdown(
                     f"**{t.get('isi') or '-'}**  \n"
                     f"Status: **{t.get('status')}** · tenggat "
-                    f"{t.get('tenggat') or '-'}")
+                    f"{t.get('tenggat_tampil') or '-'}")
                 c1, c2, c3 = st.columns([2, 2, 1])
                 status_baru = c1.selectbox(
                     "Ubah status", list(tindak.STATUS_TINDAK),
@@ -2588,7 +2585,7 @@ def hal_catatan_tindak_lanjut(dosen: str) -> None:
             "NIM": t.get("nim"),
             "Isi": t.get("isi"),
             "Status": t.get("status"),
-            "Tenggat": t.get("tenggat") or "-",
+            "Tenggat": t.get("tenggat_tampil") or "-",
         } for t in belum]), hide_index=True, width="stretch")
 
 
@@ -2757,7 +2754,7 @@ def hal_ekspor_dosen(dosen: str) -> None:
         st.download_button(
             "⬇️ Unduh rekap Excel (.xlsx)",
             data=st.session_state["_ekspor_xlsx"],
-            file_name=f"rekap_kelas_{kelas_id}.xlsx",
+            file_name=f"rekap_kelas_{kelas_id}_{waktu.stempel_berkas()}.xlsx",
             mime=("application/vnd.openxmlformats-officedocument."
                   "spreadsheetml.sheet"),
             key="dosen_unduh_excel", width="stretch")
@@ -2775,7 +2772,7 @@ def hal_ekspor_dosen(dosen: str) -> None:
         st.download_button(
             "⬇️ Unduh rekap PDF",
             data=st.session_state["_ekspor_pdf"],
-            file_name=f"rekap_kelas_{kelas_id}.pdf",
+            file_name=f"rekap_kelas_{kelas_id}_{waktu.stempel_berkas()}.pdf",
             mime="application/pdf",
             key="dosen_unduh_pdf", width="stretch")
 

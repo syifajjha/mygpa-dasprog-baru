@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime
 
 import altair as alt
 import pandas as pd
@@ -32,6 +31,7 @@ import pdf_export
 import perwalian
 import tindak
 import ui_komponen
+import waktu
 
 # Pastikan modul calc terbaru dipakai (di Streamlit Cloud, modul yang sudah
 # ter-cache kadang belum memuat fungsi baru setelah redeploy).
@@ -588,11 +588,7 @@ def _tombol_menu(label: str, judul_menu: str, key: str,
 def hal_beranda() -> None:
     if os.path.exists(LOGO_PATH):
         st.image(LOGO_PATH, width=64)
-    jam = datetime.now().hour
-    sapaan = ("Selamat pagi" if 4 <= jam < 11 else
-              "Selamat siang" if 11 <= jam < 15 else
-              "Selamat sore" if 15 <= jam < 18 else
-              "Selamat malam")
+    sapaan = waktu.sapaan_sesuai_waktu().rstrip(",")
     nama_beranda = _pengguna_aktif.get("nama") or _id_aktif or "Pengguna"
     st.markdown(
         "<div class='mhs-hero'>"
@@ -601,13 +597,11 @@ def hal_beranda() -> None:
         "<div class='mhs-hero-sub'>Pantau IP, IPK, dan target akademikmu.</div>"
         "</div>", unsafe_allow_html=True)
     st.title("MyGPA")
-    if _peran_aktif == auth.PERAN_TAMU:
-        st.caption("Pantau IP, IPK, dan target akademikmu. Mode tamu: data "
-                   "tersimpan lewat kode tamu di URL (?tamu=...).")
-    else:
-        st.caption(f"Pantau IP, IPK, dan target akademikmu. Data tersimpan "
-                   f"di akun {_pengguna_aktif.get('nama') or _id_aktif} "
-                   f"({_id_aktif}).")
+    nama_sapaan = _pengguna_aktif.get("nama") or _id_aktif
+    st.caption(f"{waktu.sapaan_sesuai_waktu()} selamat datang, "
+               f"{nama_sapaan}. Pantau IP, IPK, dan target akademikmu. "
+               f"Data tersimpan di akun {nama_sapaan} "
+               f"({_id_aktif}). Waktu ditampilkan dalam WIB.")
 
     profil = db.ambil_profil()
     pengaturan = db.ambil_pengaturan()
@@ -696,9 +690,8 @@ def hal_beranda() -> None:
                              key="beranda_ke_meja_perwalian"):
                     st.switch_page(HALAMAN["📨 Meja Perwalian"])
 
-    if _peran_aktif != auth.PERAN_TAMU:
-        if st.button("🔐 Keamanan Akun (ganti sandi)", key="beranda_ke_akun"):
-            st.switch_page(HALAMAN["🔐 Keamanan Akun"])
+    if st.button("🔐 Keamanan Akun (ganti sandi)", key="beranda_ke_akun"):
+        st.switch_page(HALAMAN["🔐 Keamanan Akun"])
 
     st.caption("Angka aturan mengikuti menu Pengaturan. Cek ulang ke BAAK UMS "
                "sebelum dipakai untuk keputusan.")
@@ -711,13 +704,12 @@ def hal_profil() -> None:
     st.title("👤 Profil")
     st.caption("Identitas akademik dan target IPK kamu.")
     profil = db.ambil_profil()
-    if _peran_aktif != auth.PERAN_TAMU:
-        st.markdown(
-            f"- **Akun:** {_pengguna_aktif.get('nama', '-')}\n"
-            f"- **Peran:** {auth.label_peran(_peran_aktif)}\n"
-            f"- **ID login:** `{_id_aktif}`")
-        if st.button("🔐 Keamanan Akun (ganti sandi)", key="profil_ke_akun"):
-            st.switch_page(HALAMAN["🔐 Keamanan Akun"])
+    st.markdown(
+        f"- **Akun:** {_pengguna_aktif.get('nama', '-')}\n"
+        f"- **Peran:** {auth.label_peran(_peran_aktif)}\n"
+        f"- **ID login:** `{_id_aktif}`")
+    if st.button("🔐 Keamanan Akun (ganti sandi)", key="profil_ke_akun"):
+        st.switch_page(HALAMAN["🔐 Keamanan Akun"])
 
     nama_lama = str(profil.get("nama") or "").strip()
     fakultas_lama = str(profil.get("fakultas") or "").strip()
@@ -1519,7 +1511,7 @@ def hal_data() -> None:
         st.download_button(
             "⬇️ Unduh Excel (.xlsx)",
             data=isi_excel,
-            file_name="rekap_mygpa.xlsx",
+            file_name=f"rekap_mygpa_{waktu.stempel_berkas()}.xlsx",
             mime=("application/vnd.openxmlformats-officedocument."
                   "spreadsheetml.sheet"),
             type="primary",
@@ -1532,7 +1524,7 @@ def hal_data() -> None:
         st.download_button(
             "⬇️ Unduh PDF",
             data=isi_pdf,
-            file_name="rekap_mygpa.pdf",
+            file_name=f"rekap_mygpa_{waktu.stempel_berkas()}.pdf",
             mime="application/pdf",
             width="stretch",
         )
@@ -1552,7 +1544,7 @@ def hal_data() -> None:
         st.download_button(
             "⬇️ Unduh file cadangan (.mygpa)",
             data=st.session_state["_cadangan_isi"].encode("utf-8"),
-            file_name=f"cadangan_mygpa_{(st.session_state.get('auth_pengguna') or {}).get('id', 'data')}.mygpa",
+            file_name=f"cadangan_mygpa_{(st.session_state.get('auth_pengguna') or {}).get('id', 'data')}_{waktu.stempel_berkas()}.mygpa",
             mime="text/plain",
         )
     with st.expander("♻️ Pulihkan dari file cadangan"):
@@ -1744,7 +1736,7 @@ def hal_dashboard() -> None:
         st.download_button(
             "⬇️ Unduh ringkasan (teks)",
             data=teks_ringkas.encode("utf-8"),
-            file_name="ringkasan_studi.txt",
+            file_name=f"ringkasan_studi_{waktu.stempel_berkas()}.txt",
             mime="text/plain",
         )
         return  # Mode Ringkas: hanya metrik utama (unduhan tetap tersedia).
@@ -1833,7 +1825,7 @@ def hal_dashboard() -> None:
     st.download_button(
         "⬇️ Unduh ringkasan (teks)",
         data=teks_ringkasan.encode("utf-8"),
-        file_name="ringkasan_studi.txt",
+        file_name=f"ringkasan_studi_{waktu.stempel_berkas()}.txt",
         mime="text/plain",
         type="primary",
     )
@@ -1954,23 +1946,7 @@ def hal_rencana_studi() -> None:
 def hal_keamanan_akun() -> None:
     st.title("🔐 Keamanan Akun")
     st.caption("Ganti password, ubah nama tampilan, kelola sesi, atau hapus "
-               "akun. Mode tamu tidak memiliki akun untuk dikelola.")
-
-    if _peran_aktif == auth.PERAN_TAMU:
-        ui_komponen.kartu_kosong(
-            "Mode tamu tidak punya akun",
-            "Kamu sedang memakai MyGPA tanpa akun. Daftar akun gratis untuk "
-            "menyimpan data atas namamu, mengelola sesi, dan mengganti sandi.",
-            langkah=["Keluar dari mode tamu.", "Buat akun Mahasiswa/Dosen.",
-                     "Login dengan NIM/username dan sandi baru."],
-            contoh="Formulir ganti password & daftar perangkat aktif.",
-            tombol=[("🚪 Keluar ke halaman login", "akun_keluar_tamu",
-                     lambda: st.session_state.update({"auth_mode": "masuk"}))],
-        )
-        if st.button("🚪 Keluar", key="akun_keluar"):
-            st.session_state.pop("auth_pengguna", None)
-            st.rerun()
-        return
+               "akun.")
 
     pengguna = st.session_state.get("auth_pengguna") or {}
     st.markdown(f"**Akun:** {pengguna.get('nama') or '-'} · "
@@ -2038,7 +2014,15 @@ def hal_keamanan_akun() -> None:
         daftar_sesi = auth.daftar_sesi_akun(pengguna.get("peran"),
                                              pengguna.get("id"))
         if daftar_sesi:
-            st.dataframe(pd.DataFrame(daftar_sesi), hide_index=True,
+            sesi_tampil = []
+            for s_item in daftar_sesi:
+                sesi_tampil.append({
+                    "dibuat_pada": waktu.format_waktu_wib(
+                        s_item.get("dibuat_pada")),
+                    "kedaluwarsa": waktu.format_waktu_wib(
+                        s_item.get("kedaluwarsa")),
+                })
+            st.dataframe(pd.DataFrame(sesi_tampil), hide_index=True,
                          width="stretch")
         else:
             st.info("Tidak ada sesi aktif lain.")
@@ -3490,7 +3474,7 @@ dosen_page.HALAMAN_DOSEN = HALAMAN_DOSEN
 
 
 # ---------------------------------------------------------------------------
-# SESI LOGIN, MODE TAMU, DAN PENGALIHAN PERAN
+# SESI LOGIN DAN PENGALIHAN PERAN
 # ---------------------------------------------------------------------------
 # Sesi disimpan di session_state; bila halaman di-refresh, token sesi acak
 # bertanda tangan (berlaku 7 hari) di cookie dipulihkan menjadi sesi baru.
@@ -3524,29 +3508,30 @@ def _keluar() -> None:
         except Exception:
             pass
     for kunci in (KUNCI_PENGGUNA, "_auth_token", "auth_mode",
-                  "auth_kode_pemulihan", "auth_dari_tamu",
-                  "auth_tawaran_tamu", "auth_sudah_tawar_tamu"):
+                  "auth_kode_pemulihan"):
         st.session_state.pop(kunci, None)
     auth_page._hapus_token_cookie()
     db.atur_db_aktif(None)
     st.rerun()
 
 
-def _pindah_data_tamu() -> None:
-    """Menyalin data mode tamu ke database akun mahasiswa yang login."""
-    akun = st.session_state.get(KUNCI_PENGGUNA) or {}
-    tujuan = db.path_data_akun("Mahasiswa", akun.get("id", ""))
-    db.salin_data_akademik(db.path_utama(), tujuan)
-    _siapkan_semua_tabel()
-    bersihkan_cache()
-    st.session_state["auth_tawaran_tamu"] = False
-    flash("sukses", "Data tamu berhasil dipindahkan ke akunmu.")
-
-
 _pulihkan_sesi()
 auth_page.terapkan_cookie_tertunda()
 
-if not st.session_state.get(KUNCI_PENGGUNA):
+# Aplikasi mewajibkan akun: parameter tamu di URL diabaikan sepenuhnya.
+# Sesi dengan peran tidak sah diperlakukan sebagai belum login sehingga
+# selalu kembali ke halaman masuk.
+_pengguna_sesi = st.session_state.get(KUNCI_PENGGUNA)
+if isinstance(_pengguna_sesi, dict):
+    _peran_sesi = auth.normalisasi_peran(_pengguna_sesi.get("peran"))
+    if _peran_sesi not in auth.PERAN_VALID or not str(
+            _pengguna_sesi.get("id") or "").strip():
+        st.session_state.pop(KUNCI_PENGGUNA, None)
+        _pengguna_sesi = None
+else:
+    _pengguna_sesi = None
+
+if not _pengguna_sesi:
     db.atur_db_aktif(None)
     _siapkan_semua_tabel()
     auth_page.tampilkan_halaman_masuk(HEADER_IMAGE, BACKGROUND_LOGIN)
@@ -3556,7 +3541,7 @@ _pengguna_aktif = dict(st.session_state[KUNCI_PENGGUNA])
 _peran_aktif = _pengguna_aktif.get("peran")
 _id_aktif = str(_pengguna_aktif.get("id") or "")
 
-# PENGUATAN GERBANG URL: mahasiswa/tamu yang mencoba membuka URL halaman
+# PENGUATAN GERBANG URL: mahasiswa yang mencoba membuka URL halaman
 # dosen apa pun (mis. /jalur-lulus, /ekspor-dosen, /detail-mahasiswa)
 # dikembalikan ke Beranda mahasiswa. Semua halaman dosen hanya didaftarkan
 # pada navigasi dosen setelah peran diverifikasi.
@@ -3588,11 +3573,7 @@ if (_peran_aktif != auth.PERAN_DOSEN and _lintasan_url in _URL_DOSEN
     st.session_state["flash"] = (
         "peringatan", "Halaman dosen wali tidak bisa dibuka dari akun ini.")
     st.switch_page(HALAMAN["🏠 Beranda"])
-if _peran_aktif == auth.PERAN_TAMU:
-    _id_aktif = auth_page.pastikan_kode_tamu()
-
-# Data akademik terikat ke akun: mahasiswa memakai database milik NIM-nya;
-# mode tamu memakai database utama seperti sebelumnya.
+# Data akademik terikat ke akun: mahasiswa memakai database milik NIM-nya.
 if _peran_aktif == auth.PERAN_MAHASISWA:
     db.atur_db_aktif(db.path_data_akun(auth.PERAN_MAHASISWA, _id_aktif))
 else:
@@ -3603,13 +3584,9 @@ _siapkan_semua_tabel()
 def tampilkan_identitas_sidebar() -> None:
     """Nama, peran, dan tombol Keluar di bagian paling bawah sidebar."""
     nama = _pengguna_aktif.get("nama") or _id_aktif or "Pengguna"
-    peran = auth.label_peran(_peran_aktif or "Tamu")
+    peran = auth.label_peran(_peran_aktif or "Pengguna")
     with st.sidebar:
-        if _peran_aktif == auth.PERAN_DOSEN:
-            # Di sisi dosen, tautan Keamanan Akun sudah ada di menu sidebar
-            # (nav_dosen_keamanan_akun_dosen); jangan tampil ganda.
-            pass
-        elif _peran_aktif != auth.PERAN_TAMU:
+        if _peran_aktif != auth.PERAN_DOSEN:
             if st.button("🔐 Keamanan Akun", key="sidebar_ke_keamanan",
                          width="stretch"):
                 st.switch_page(HALAMAN["🔐 Keamanan Akun"])
@@ -3623,8 +3600,6 @@ def tampilkan_identitas_sidebar() -> None:
 .stApp img, .stApp video { filter: invert(1) hue-rotate(180deg); }
 </style>""", unsafe_allow_html=True)
         st.divider()
-        if _peran_aktif == auth.PERAN_TAMU:
-            st.caption(f"Kode data tamu: `{_id_aktif}`")
         st.markdown(
             f"<div style='padding:0.55rem 0.7rem;border-radius:10px;"
             "background:rgba(255,255,255,0.16);border:1px solid "
@@ -3632,7 +3607,7 @@ def tampilkan_identitas_sidebar() -> None:
             f"<div style='font-weight:800;color:#ffffff;font-size:0.95rem;'>"
             f"{nama}</div>"
             f"<div style='font-size:0.8rem;color:#dcebff;'>{peran}"
-            f"{' · ' + _id_aktif if peran != auth.PERAN_TAMU else ''}</div>"
+            f"{' · ' + _id_aktif if _id_aktif else ''}</div>"
             "</div>",
             unsafe_allow_html=True,
         )
@@ -3701,7 +3676,7 @@ if _peran_aktif == auth.PERAN_DOSEN:
         halaman_dosen.run()
     st.stop()
 
-# Identitas akun/tamu + tombol Keluar dipindahkan ke bagian paling bawah
+# Identitas akun + tombol Keluar dipindahkan ke bagian paling bawah
 # sidebar (di bawah semua kelompok menu).
 
 # Logo UMS di sidebar, tepat di atas kotak "Cari menu".
@@ -3756,52 +3731,6 @@ else:
         st.markdown(latar_beranda_css(BACKGROUND_UMS), unsafe_allow_html=True)
 pesan_flash()
 
-
-def _tawaran_pindah_data_tamu() -> None:
-    """Menawarkan sekali pemindahan data tamu ke akun mahasiswa.
-
-    Tawaran hanya muncul bila sesi datang dari mode tamu (kode tamu ada di
-    URL ?tamu=... atau baru saja dari tombol Coba tanpa akun) dan database
-    tamu berisi data, sedangkan database akun masih kosong.
-    """
-    if _peran_aktif != auth.PERAN_MAHASISWA:
-        return
-    if st.session_state.get("auth_sudah_tawar_tamu"):
-        return
-    kode_tamu = st.query_params.get("tamu")
-    if isinstance(kode_tamu, list):
-        kode_tamu = kode_tamu[0] if kode_tamu else None
-    dari_tamu = bool(st.session_state.get("auth_dari_tamu")) or (
-        auth.kode_tamu_valid(kode_tamu))
-    if not dari_tamu:
-        st.session_state["auth_sudah_tawar_tamu"] = True
-        return
-    if not db.ada_data_akademik(db.path_utama()):
-        st.session_state["auth_sudah_tawar_tamu"] = True
-        return
-    if db.ada_data_akademik(db.path_data_akun("Mahasiswa", _id_aktif)):
-        st.session_state["auth_sudah_tawar_tamu"] = True
-        return
-    st.session_state["auth_sudah_tawar_tamu"] = True
-    st.session_state["auth_tawaran_tamu"] = True
-
-
-_tawaran_pindah_data_tamu()
-if st.session_state.get("auth_tawaran_tamu"):
-    with st.container(border=True, key="tawaran_pindah_tamu"):
-        st.markdown("### Pindahkan data tamu ke akunku?")
-        st.caption("Kami menemukan data dari mode tamu. Salin datanya ke "
-                   "akunmu sekarang? Data tamu tetap ada sampai kamu "
-                   "mengosongkannya.")
-        kolom_ya, kolom_nanti = st.columns(2)
-        if kolom_ya.button("Ya, pindahkan", key="tawaran_pindah_ya",
-                           type="primary", width="stretch"):
-            _pindah_data_tamu()
-            st.rerun()
-        if kolom_nanti.button("Nanti saja", key="tawaran_pindah_nanti",
-                              width="stretch"):
-            st.session_state["auth_tawaran_tamu"] = False
-            st.rerun()
 
 halaman_aktif.run()
 

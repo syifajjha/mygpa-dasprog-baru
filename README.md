@@ -1,10 +1,10 @@
 # MyGPA — Kalkulator IP & IPK (Streamlit)
 
 Aplikasi web kalkulator **Indeks Prestasi (IP)** dan **Indeks Prestasi
-Kumulatif (IPK)** dengan Python + Streamlit. Pengguna bisa **masuk/daftar
-akun** (mahasiswa dengan NIM, dosen dengan username + kode undangan) atau
-tetap memakai **mode tamu "Coba tanpa akun"** yang menyimpan kode data di URL
-(`?tamu=...`).
+Kumulatif (IPK)** dengan Python + Streamlit. Semua fitur wajib memakai akun:
+pengguna **masuk/daftar** sebagai mahasiswa (NIM) atau dosen wali (username +
+kode undangan). Mode tamu ("Coba tanpa akun") sudah dihapus; parameter URL
+`?tamu=...` diabaikan dan tidak memberi akses.
 
 ## Struktur folder
 
@@ -69,9 +69,11 @@ tetap memakai **mode tamu "Coba tanpa akun"** yang menyimpan kode data di URL
   konstanta `POLA_NIM` di `auth.py`).
 - **Dosen** masuk dengan **username + password** yang dibuat sendiri saat
   mendaftar (huruf kecil, angka, titik, garis bawah; 4–30 karakter).
-- **Mode tamu** lewat tombol **"Coba tanpa akun"** tetap sama seperti
-  sebelumnya: data tersimpan di database utama dan kode tamu ada di URL
-  (`?tamu=...`).
+- **Mode tamu sudah dihapus.** Tidak ada tombol "Coba tanpa akun" dan
+  parameter URL `?tamu=...` tidak membuat sesi atau menampilkan data.
+  Semua halaman mahasiswa dan dosen wali hanya bisa dibuka setelah login
+  (diperiksa di sisi server); tanpa login pengguna selalu diarahkan ke
+  halaman masuk.
 - Password hanya disimpan sebagai **hash `scrypt` dengan salt acak per akun**
   (tidak pernah teks asli, tidak memakai SHA-256 polos). Kode pemulihan juga
   disimpan dalam bentuk hash.
@@ -86,11 +88,10 @@ tetap memakai **mode tamu "Coba tanpa akun"** yang menyimpan kode data di URL
 - Sesi login disimpan di `st.session_state`. Bila memungkinkan, login juga
   dipertahankan saat halaman di-refresh lewat **token sesi acak bertanda
   tangan HMAC** yang disimpan di cookie `mygpa_sesi` dan berlaku **7 hari**.
-- Data mahasiswa yang login terikat ke akunnya (database
-  `data_pengguna/mahasiswa_<NIM>.db`), bukan ke kode tamu. Bila pengguna
-  membawa kode tamu di URL (`?tamu=...`) dan database tamu berisi data,
-  aplikasi menawarkan sekali **"Pindahkan data tamu ke akunku?"** lalu
-  menyalin datanya ke akun.
+- Data mahasiswa yang login terikat ke akunnya
+  (`data_pengguna/mahasiswa_<NIM>.db`). Pemulihan cadangan tetap tersedia
+  lewat menu **Data** (impor JSON/`.mygpa`). Data lama di database utama tidak
+  dihapus otomatis, tetapi tidak lagi ditawarkan untuk dipindahkan ke akun.
 - Sidebar menampilkan nama, peran, dan tombol **Keluar**.
 - Sisi **dosen** saat ini berisi Tahap 1 dasbor dosen wali (lihat bagian
   di bawah).
@@ -319,8 +320,9 @@ datamu dan kapan"*.
 
 - Semua pengambil data memeriksa keanggotaan **aktif** di kelas milik dosen
   di sisi server (`kelas.py`, `perwalian.py`, `tindak.py`), bukan sekadar
-  menyembunyikan menu. Mahasiswa/tamu yang membuka URL halaman dosen
-  dikembalikan ke Beranda mahasiswa.
+  menyembunyikan menu. Mahasiswa yang membuka URL halaman dosen
+  dikembalikan ke Beranda mahasiswa. Pengguna tanpa login selalu diarahkan
+  ke halaman masuk.
 - Menu dosen memakai CSS responsif: di layar HP kartu, tombol, dan tabel
   dapat membungkus/digulir tanpa terpotong.
 
@@ -348,12 +350,36 @@ python tools/seed_demo.py
 python tools/seed_demo.py --db /path/uji.db --dosen dosen.demo
 ```
 
+## Waktu & sapaan (WIB)
+
+- Seluruh tampilan waktu dan sapaan memakai **WIB (UTC+7)** melalui helper
+  `sekarang_wib()` di `waktu.py` (`zoneinfo.ZoneInfo("Asia/Jakarta")` dengan
+  cadangan `timezone(timedelta(hours=7))`). `tzdata` ada di `requirements.txt`
+  agar berjalan di Windows maupun server.
+- Sapaan: **pagi** 04.00–10.59, **siang** 11.00–14.59, **sore** 15.00–17.59,
+  **malam** 18.00–03.59. Dipakai di halaman masuk/daftar, Beranda mahasiswa,
+  dan Beranda dosen wali.
+- Waktu disimpan dalam format **ISO dengan zona waktu eksplisit**. Data lama
+  berupa teks waktu tanpa zona dianggap **UTC** saat dibaca dan tidak diubah.
+  Tampilan waktu selalu menyertakan keterangan **WIB**.
+- Logika penguncian login (5 kali salah, 5 menit) tetap memakai perbandingan
+  waktu berzona sehingga tetap benar setelah perubahan ini.
+
+## Toolbar Streamlit
+
+`.streamlit/config.toml` bagian `[client]` memuat `toolbarMode = "minimal"`
+untuk menyederhanakan toolbar aplikasi. Tombol **Fork** dan **GitHub** serta
+lencana **"Hosted with Streamlit"** berasal dari **Streamlit Community
+Cloud** dan tidak dapat disembunyikan dengan kode selama repositori publik.
+Aplikasi sengaja tidak menambahkan CSS untuk menyembunyikan elemen milik
+platform tersebut.
+
 ## Penyimpanan & batasan
 
-- Akun, sesi, dan data tamu berada di SQLite `mygpa.db` (atau path dari
+- Akun, sesi, dan tabel lama berada di SQLite `mygpa.db` (atau path dari
   environment variable `MYGPA_DB`). Tabel akun (`akun`, `sesi`,
-  `rahasia_auth`) terpisah dari tabel data nilai yang lama; tabel lama tidak
-  diubah.
+  `rahasia_auth`) terpisah dari tabel data nilai yang lama; tabel dan data
+  lama tidak diubah atau dihapus.
 - Data akademik mahasiswa yang login disimpan di `data_pengguna/` sesuai NIM.
 - **Penting untuk Streamlit Cloud:** berkas SQLite bisa kembali kosong saat
   aplikasi di-restart/redeploy. Untuk pemakaian sungguhan perlu database
@@ -369,7 +395,8 @@ pytest -q
 ```
 
 Uji mencakup `tests/test_auth.py` (fungsi auth), `tests/test_auth_page.py`
-(AppTest halaman masuk/daftar, login, kunci 5×, mode tamu, pemisahan peran),
+(AppTest halaman masuk/daftar, login, kunci 5×, penghapusan mode tamu,
+pemisahan peran),
 `tests/test_dosen.py` (lampu, kode kelas, persetujuan, hak akses sisi server,
 jejak akses, minimal 5 anggota), `tests/test_dosen_page.py` (AppTest
 halaman dosen + menu mahasiswa Kelas Bimbingan), `tests/test_dosen_tahap2.py`
@@ -382,7 +409,7 @@ akses filter tanggal, ekspor Excel/PDF valid tanpa peringkat), dan
 `tests/test_dosen_tahap3_page.py` (AppTest Tahap 3 + kartu pengumuman
 mahasiswa + gerbang URL).
 
-## Menu di sidebar (setelah login atau mode tamu)
+## Menu di sidebar (setelah login)
 
 | Menu | Isi |
 | --- | --- |

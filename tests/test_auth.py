@@ -401,16 +401,8 @@ def test_token_sesi_ditolak_bila_akun_dihapus_atau_sesi_dihapus(store):
 
 
 # ---------------------------------------------------------------------------
-# KODE TAMU & PERAN
+# PERAN
 # ---------------------------------------------------------------------------
-def test_kode_tamu_valid():
-    kode = auth.buat_kode_tamu()
-    assert auth.kode_tamu_valid(kode) is True
-    assert auth.kode_tamu_valid("abc") is False
-    assert auth.kode_tamu_valid("' OR 1=1 --") is False
-    assert auth.kode_tamu_valid(None) is False
-
-
 def test_peran_tidak_dikenal_ditolak(store):
     assert auth.buat_akun("Admin", "x", "X", "rahasia123", store=store)[
         "alasan"] == "peran_tidak_valid"

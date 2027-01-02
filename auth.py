@@ -36,13 +36,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import db as _db
+import waktu
 
 # ---------------------------------------------------------------------------
 # KONSTANTA (mudah diubah)
 # ---------------------------------------------------------------------------
 PERAN_MAHASISWA = "Mahasiswa"
 PERAN_DOSEN = "Dosen"
-PERAN_TAMU = "Tamu"
 PERAN_VALID = (PERAN_MAHASISWA, PERAN_DOSEN)
 
 # Pola NIM: satu huruf diikuti 9 angka (contoh L300260046).
@@ -64,7 +64,6 @@ _SCRYPT_P = 1
 _SCRYPT_DKLEN = 32
 
 _ALFABET_KODE = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-_POLA_KODE_TAMU = re.compile(r"^[a-f0-9]{12,32}$")
 
 PESAN_LOGIN_GAGAL_MAHASISWA = "NIM atau password salah"
 PESAN_LOGIN_GAGAL_DOSEN = "Username atau password salah"
@@ -123,9 +122,6 @@ def label_peran(peran: str) -> str:
         return "Dosen Wali"
     if baku == PERAN_MAHASISWA:
         return PERAN_MAHASISWA
-    teks = str(peran or "").strip().lower()
-    if teks in ("tamu", "guest"):
-        return PERAN_TAMU
     return str(peran or "")
 
 
@@ -596,7 +592,7 @@ class SQLiteAuthStore(PenyimpananAuth):
                 "UPDATE akun SET gagal_login = ?, terkunci_sampai = ?, "
                 "diperbarui_pada = ? WHERE peran = ? AND id_user = ?",
                 (int(gagal_login), terkunci_sampai,
-                 datetime.now(timezone.utc).isoformat(),
+                 waktu.sekarang_wib().isoformat(),
                  peran, id_user),
             )
 
@@ -618,7 +614,7 @@ class SQLiteAuthStore(PenyimpananAuth):
                 "gagal_login = 0, terkunci_sampai = NULL, diperbarui_pada = ? "
                 "WHERE peran = ? AND id_user = ?",
                 (password_hash, kode_pemulihan_hash,
-                 datetime.now(timezone.utc).isoformat(), peran, id_user),
+                 waktu.sekarang_wib().isoformat(), peran, id_user),
             )
             conn.execute(
                 "DELETE FROM sesi WHERE peran = ? AND id_user = ?",
@@ -685,7 +681,7 @@ class SQLiteAuthStore(PenyimpananAuth):
                 "UPDATE akun SET nama = ?, diperbarui_pada = ? "
                 "WHERE peran = ? AND id_user = ?",
                 (str(nama or "").strip(),
-                 datetime.now(timezone.utc).isoformat(),
+                 waktu.sekarang_wib().isoformat(),
                  peran, id_user),
             )
 
@@ -736,15 +732,11 @@ def _utcnow(sekarang: datetime | None = None) -> datetime:
 
 
 def _parse_waktu(teks: str | None) -> datetime | None:
-    if not teks:
+    """Membaca teks ISO ke UTC; teks tanpa zona dianggap UTC (data lama)."""
+    dt = waktu.parse_waktu(teks)
+    if dt is None:
         return None
-    try:
-        dt = datetime.fromisoformat(str(teks))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
-    except ValueError:
-        return None
+    return dt.astimezone(timezone.utc)
 
 
 def pesan_terkunci(sisa_detik: int) -> str:
@@ -829,10 +821,10 @@ def buat_akun(peran: str, id_user: str, nama: str, password: str,
     kode_pemulihan = buat_kode_pemulihan()
     password_hash = hash_password(password)
     kode_hash = hash_kode_pemulihan(kode_pemulihan)
-    waktu = _utcnow().isoformat()
+    waktu_iso = waktu.sekarang_wib().isoformat()
     if not simpanan.tambah_akun(
             peran_baku, id_bersih, nama_bersih,
-            password_hash, kode_hash, waktu):
+            password_hash, kode_hash, waktu_iso):
         return {"ok": False, "alasan": "sudah_terdaftar",
                 "pesan": pesan_ganda}
 
@@ -885,7 +877,8 @@ def verifikasi_login(peran: str, id_user: str, password: str,
 
     gagal = int(akun.get("gagal_login") or 0) + 1
     if gagal >= MAKS_GAGAL_LOGIN:
-        kunci_sampai = sekarang_utc + timedelta(minutes=DURASI_KUNCI_MENIT)
+        kunci_sampai = (sekarang_utc + timedelta(
+            minutes=DURASI_KUNCI_MENIT)).astimezone(waktu.WIB)
         simpanan.perbarui_gagal(
             peran_baku, id_bersih, gagal, kunci_sampai.isoformat())
         sisa = int(timedelta(minutes=DURASI_KUNCI_MENIT).total_seconds())
@@ -1154,15 +1147,3 @@ def hapus_akun_sendiri(peran: str, id_user: str,
         return {"ok": False, "pesan": "Akun tidak ditemukan."}
     simpanan.hapus_akun(peran_baku, id_bersih)
     return {"ok": True, "pesan": "Akun berhasil dihapus."}
-
-
-# ---------------------------------------------------------------------------
-# HELPER KODE TAMU (dipakai mode "Coba tanpa akun")
-# ---------------------------------------------------------------------------
-def kode_tamu_valid(kode: str | None) -> bool:
-    return bool(kode and _POLA_KODE_TAMU.fullmatch(str(kode)))
-
-
-def buat_kode_tamu() -> str:
-    """Kode tamu acak 16 karakter heksadesimal untuk ?tamu=..."""
-    return secrets.token_hex(8)

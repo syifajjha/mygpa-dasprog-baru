@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import io
 import os
-from datetime import datetime
 from xml.sax.saxutils import escape as _esc
 
 from reportlab.lib import colors
@@ -33,6 +32,7 @@ from reportlab.platypus import (
 )
 
 import calc
+import waktu
 
 # ---------------------------------------------------------------------------
 # KONSTANTA
@@ -169,7 +169,7 @@ def _kop(profil: dict, styles) -> list:
     logo = _logo_obj(LOGO_LEBAR_CM)
     judul = Paragraph(f"<b>{JUDUL_LAPORAN}</b>", styles["Title"])
     tanggal = Paragraph(
-        f"Tanggal cetak: {datetime.now().strftime('%d-%m-%Y %H:%M')}",
+        f"Tanggal cetak: {waktu.tanggal_cetak_wib()}",
         styles["Normal"])
     teks = [judul, Spacer(1, 2), tanggal]
 
@@ -558,8 +558,7 @@ def build_lembar_bimbingan_pdf(
     # Kop
     logo = _logo_obj(1.6)
     kiri = [Paragraph(f"<b>{JUDUL_LEMBAR}</b>", styles["Title"]),
-            Paragraph(f"Tanggal cetak: "
-                      f"{datetime.now().strftime('%d-%m-%Y %H:%M')}",
+            Paragraph(f"Tanggal cetak: {waktu.tanggal_cetak_wib()}",
                       styles["Normal"])]
     if logo is not None:
         tabel_kop = Table([[logo, kiri]], colWidths=[2.2 * cm, 14.8 * cm])
@@ -714,7 +713,7 @@ def build_rekap_kelas_pdf(daftar_mahasiswa: list[dict] | None,
                 f"Kelas: {_esc(str(nama_kelas or '-'))} · Dosen wali: "
                 f"{_esc(str(nama_dosen or '-'))}", styles["Normal"]),
             Paragraph(
-                f"Tanggal cetak: {datetime.now().strftime('%d-%m-%Y %H:%M')}",
+                f"Tanggal cetak: {waktu.tanggal_cetak_wib()}",
                 styles["Normal"])]
     if logo is not None:
         kop = Table([[logo, kiri]], colWidths=[2.4 * cm, 15.4 * cm])
@@ -788,7 +787,8 @@ def build_rekap_kelas_pdf(daftar_mahasiswa: list[dict] | None,
                 str(t.get("nim") or "-"),
                 Paragraph(_esc(str(t.get("isi") or "-")), styles["KecilLembar"]),
                 str(t.get("status") or "-"),
-                str(t.get("tenggat") or "-") or "-",
+                (f"{waktu.tanggal_wib(t.get('tenggat'))} {waktu.LABEL_WIB}"
+                 if waktu.tanggal_wib(t.get("tenggat")) else "-"),
             ])
         isi.append(_tabel(baris, [3.8 * cm, 2.8 * cm, 6.6 * cm, 2.0 * cm,
                                   2.6 * cm], styles))

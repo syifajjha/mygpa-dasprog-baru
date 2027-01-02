@@ -370,7 +370,8 @@ def test_ekspor_ui_excel_pdf_dan_jejak(siapkan):
 # ---------------------------------------------------------------------------
 # GERBANG URL: MAHASISWA & TAMU TIDAK BISA MEMBUKA HALAMAN DOSEN
 # ---------------------------------------------------------------------------
-def test_mahasiswa_dan_tamu_cek_url_halaman_dosen(siapkan):
+def test_mahasiswa_cek_url_halaman_dosen_dan_tanpa_login_kembali_ke_masuk(
+        siapkan):
     at = _app(siapkan["db_path"], "Mahasiswa", "L300260001", "rahasia123",
               url="http://localhost:8501/jalur-lulus")
     assert not at.exception
@@ -378,9 +379,9 @@ def test_mahasiswa_dan_tamu_cek_url_halaman_dosen(siapkan):
     assert "Halaman dosen wali tidak bisa dibuka" in _teks(at)
     assert not any("nav_dosen" in str(b.key) for b in at.sidebar.button)
 
+    # Tanpa login (termasuk membawa parameter tamu) selalu halaman masuk.
     at2 = _app(siapkan["db_path"], url="http://localhost:8501/ekspor-dosen")
-    at2.button(key="auth_tamu").click().run()
     assert not at2.exception
-    assert [t.value for t in at2.title] == ["MyGPA"]
+    assert any(b.key == "auth_tombol_masuk" for b in at2.button)
     assert not any("nav_dosen" in str(b.key) for b in at2.sidebar.button)
     assert not any("dosen" in str(b.key).lower() for b in at2.sidebar.button)

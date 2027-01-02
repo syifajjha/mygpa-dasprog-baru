@@ -25,6 +25,7 @@ import db
 import kelas
 import lampu
 import pdf_export
+import waktu
 
 # Status kiriman rencana
 STATUS_MENUNGGU = "menunggu"
@@ -48,16 +49,7 @@ def _path(db_path=None) -> Path:
 
 
 def format_waktu(teks: str | None) -> str:
-    from datetime import datetime
-    if not teks:
-        return "-"
-    try:
-        dt = datetime.fromisoformat(str(teks))
-        if dt.tzinfo is not None:
-            dt = dt.astimezone()
-        return dt.strftime("%d/%m/%Y %H:%M")
-    except ValueError:
-        return str(teks)
+    return waktu.format_waktu_wib(teks)
 
 
 # ---------------------------------------------------------------------------

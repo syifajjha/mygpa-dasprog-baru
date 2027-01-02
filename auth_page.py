@@ -1,5 +1,5 @@
 """
-auth_page.py — Halaman masuk, daftar, lupa password, dan mode tamu MyGPA.
+auth_page.py — Halaman masuk, daftar, dan lupa password MyGPA.
 
 Tata letak mengikuti ukuran halaman login kampus:
 - Kartu putih lebar maksimal 560 px, padding 40 px, sudut membulat 12–16 px,
@@ -18,11 +18,11 @@ from __future__ import annotations
 import base64
 import mimetypes
 import os
-from datetime import datetime
 
 import streamlit as st
 
 import auth
+import waktu
 
 # ---------------------------------------------------------------------------
 # KONSTANTA TAMPILAN
@@ -75,19 +75,8 @@ KUNCI_TAB = "auth_tab"
 # HELPER MURNI
 # ---------------------------------------------------------------------------
 def sapaan_sesuai_waktu(jam: int | None = None) -> str:
-    """Sapaan sesuai jam: Selamat pagi/siang/sore/malam."""
-    if jam is None:
-        jam = datetime.now().hour
-    jam = int(jam) % 24
-    if 4 <= jam < 11:
-        sapaan = "pagi"
-    elif 11 <= jam < 15:
-        sapaan = "siang"
-    elif 15 <= jam < 18:
-        sapaan = "sore"
-    else:
-        sapaan = "malam"
-    return f"Selamat {sapaan},"
+    """Sapaan sesuai jam WIB: Selamat pagi/siang/sore/malam."""
+    return waktu.sapaan_sesuai_waktu(jam)
 
 
 def _data_uri(path_gambar: str) -> str:
@@ -582,25 +571,7 @@ body:has(.st-key-auth_page) .stApp::before {{
     text-align: right;
     margin-top: -0.25rem;
 }}
-.auth-divider-text {{
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    color: #486581;
-    font-size: 0.78rem;
-    font-weight: 700;
-    text-transform: lowercase;
-    letter-spacing: 0.04em;
-    margin: 0.5rem 0 0.2rem;
-}}
-.auth-divider-text::before,
-.auth-divider-text::after {{
-    content: "";
-    flex: 1;
-    height: 1px;
-    background: #dce6f2;
-}}
-.auth-guest-note {{
+.auth-bottom-note {{
     color: #486581;
     text-align: center;
     font-size: 0.82rem;
@@ -921,16 +892,6 @@ def _tab_masuk(peran: str) -> None:
                 else:
                     st.error(hasil["pesan"])
 
-    st.markdown('<div class="auth-divider-text">atau</div>',
-                unsafe_allow_html=True)
-    if st.button("Coba tanpa akun", key="auth_tamu", type="secondary",
-                 width="stretch"):
-        masuk_tamu()
-    st.markdown(
-        '<div class="auth-guest-note">Mode tamu memakai kode unik di URL '
-        '(?tamu=...). Data pribadi tetap bisa dihitung tanpa akun; akun '
-        'diperlukan untuk menyimpan data atas namamu.</div>',
-        unsafe_allow_html=True)
 
 
 def _tab_daftar(peran: str) -> None:
@@ -1115,28 +1076,6 @@ def _masuk_sebagai(akun: dict) -> None:
     st.rerun()
 
 
-def pastikan_kode_tamu() -> str:
-    """Mengambil/membuat kode tamu di URL (?tamu=...)."""
-    lama = st.query_params.get("tamu")
-    if isinstance(lama, list):
-        lama = lama[0] if lama else None
-    if auth.kode_tamu_valid(lama):
-        return str(lama)
-    baru = auth.buat_kode_tamu()
-    st.query_params["tamu"] = baru
-    return baru
-
-
-def masuk_tamu() -> None:
-    """Masuk mode 'Coba tanpa akun' (data tersimpan lewat kode tamu URL)."""
-    pastikan_kode_tamu()
-    st.session_state[KUNCI_PENGGUNA] = {
-        "id": "tamu", "nama": "Tamu", "peran": auth.PERAN_TAMU}
-    st.session_state["auth_dari_tamu"] = True
-    _hapus_token_cookie()
-    st.rerun()
-
-
 def baca_token_cookie() -> str:
     """Membaca token sesi dari cookie (aman bila context tidak tersedia)."""
     try:
@@ -1197,7 +1136,7 @@ def _hapus_token_cookie() -> None:
 
 
 def tampilkan_halaman_masuk(banner_path: str, background_path: str) -> None:
-    """Menampilkan halaman masuk/daftar/lupa password/mode tamu."""
+    """Menampilkan halaman masuk/daftar/lupa password."""
     terapkan_cookie_tertunda()
     peran_mentah = st.session_state.get(KUNCI_PERAN) or PERAN_MAHASISWA
     peran = auth.normalisasi_peran(peran_mentah)
@@ -1239,8 +1178,8 @@ def tampilkan_halaman_masuk(banner_path: str, background_path: str) -> None:
                     f'{sapaan_sesuai_waktu()} selamat datang di My GPA'
                     '</div>'
                     '<div class="auth-left-sub">Catat IP, IPK, dan target '
-                    'akademikmu dalam satu tempat. Punya akun supaya datamu '
-                    'tersimpan atas namamu, atau coba dulu tanpa akun.</div>'
+                    'akademikmu dalam satu tempat. Buat akun supaya datamu '
+                    'tersimpan atas namamu.</div>'
                     '<div class="auth-left-badge">🎓 My GPA · Kalkulator IP '
                     '&amp; IPK</div>',
                     unsafe_allow_html=True)
@@ -1270,7 +1209,7 @@ def tampilkan_halaman_masuk(banner_path: str, background_path: str) -> None:
                             _tab_daftar(peran)
 
                     st.markdown(
-                        '<div class="auth-guest-note">Dengan masuk atau '
+                        '<div class="auth-bottom-note">Dengan masuk atau '
                         'mendaftar, kamu setuju memakai My GPA untuk '
                         'kepentingan akademik pribadi.</div>',
                         unsafe_allow_html=True)

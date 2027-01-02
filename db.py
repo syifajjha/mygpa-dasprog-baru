@@ -21,17 +21,17 @@ import json
 import os
 import re
 import sqlite3
-from datetime import datetime
 from pathlib import Path
 
 import calc
+import waktu
 
 # Lokasi file database. Bisa dioverride lewat environment variable MYGPA_DB
 # (berguna untuk pengujian) — default di folder yang sama dengan db.py.
 BASE_DIR = Path(__file__).resolve().parent
 
 # Database aktif per sesi (contextvar) supaya sesi mahasiswa yang login
-# tidak saling menimpa dengan sesi tamu saat berjalan bersamaan.
+# tidak saling menimpa antar sesi saat berjalan bersamaan.
 _DB_AKTIF: contextvars.ContextVar = contextvars.ContextVar(
     "mygpa_db_aktif", default=None)
 _DB_BAWAAN = BASE_DIR / "mygpa.db"
@@ -39,7 +39,7 @@ DB_PATH = Path(os.environ.get("MYGPA_DB", _DB_BAWAAN))
 
 
 def path_utama() -> Path:
-    """Path database utama (akun, sesi login, dan data tamu/legacy)."""
+    """Path database utama (akun, sesi login, dan data lama/legacy)."""
     env = os.environ.get("MYGPA_DB")
     if env:
         return Path(env)
@@ -475,14 +475,13 @@ def daftar_nilai_akhir_mk(db_path=None) -> list[dict]:
 def tambah_nilai_akhir_mk(nama_mk: str, sks: float, komponen: list[dict],
                           db_path=None) -> int:
     """Menambah satu mata kuliah pada kalkulator nilai akhir."""
-    from datetime import datetime, timezone
     with koneksi(db_path) as conn:
         cur = conn.execute(
             "INSERT INTO nilai_akhir_mk (nama_mk, sks, komponen_json, dibuat)"
             " VALUES (?, ?, ?, ?)",
             (str(nama_mk or "").strip(), float(sks or 0),
              json.dumps(komponen or []),
-             datetime.now(timezone.utc).isoformat()),
+             waktu.sekarang_wib().isoformat()),
         )
         return int(cur.lastrowid)
 
@@ -1311,120 +1310,6 @@ def simpan_tugas_akhir(jalur: str, jenis_luaran: str, similarity: float | None,
 
 
 # ---------------------------------------------------------------------------
-# DATA PER AKUN & PEMINDAHAN DATA TAMU
-# ---------------------------------------------------------------------------
-# Tabel data akademik (tanpa tabel akun/sesi) yang ikut disalin saat data
-# tamu dipindahkan ke akun mahasiswa.
-TABEL_DATA_AKADEMIK = (
-    "profil", "pengaturan", "semester", "mata_kuliah", "nilai_akhir",
-    "nilai_akhir_mk", "pengaturan_studi", "rencana_semester", "batas_sks",
-    "checklist_kualitatif", "tugas_akhir",
-)
-
-
-def ada_data_akademik(db_path=None) -> bool:
-    """True bila database punya data yang layak dipindahkan ke akun."""
-    path = Path(db_path) if db_path else db_aktif()
-    if not path.exists():
-        return False
-    try:
-        with koneksi(path) as conn:
-            tabel = {r[0] for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'")}
-            if "profil" in tabel:
-                row = conn.execute(
-                    "SELECT nama, prodi FROM profil WHERE id = 1").fetchone()
-                if row and (str(row["nama"] or "").strip()
-                            or str(row["prodi"] or "").strip()):
-                    return True
-            if "semester" in tabel:
-                jumlah = conn.execute(
-                    "SELECT COUNT(*) FROM semester").fetchone()[0]
-                row = conn.execute(
-                    "SELECT COUNT(*) FROM mata_kuliah").fetchone()
-                if jumlah > 1 or row[0] > 0:
-                    return True
-            if "nilai_akhir" in tabel:
-                row = conn.execute(
-                    "SELECT nama_mk, komponen_json FROM nilai_akhir "
-                    "WHERE id = 1").fetchone()
-                if row and str(row["nama_mk"] or "").strip():
-                    return True
-    except sqlite3.Error:
-        return False
-    return False
-
-
-def salin_data_akademik(sumber, tujuan) -> None:
-    """Menyalin seluruh data akademik dari database tamu ke database akun.
-
-    Tabel akun/sesi tidak ikut disalin dan tabel lama tidak diubah
-    strukturnya; hanya isi tabel data yang diganti dengan data sumber.
-    """
-    sumber_path = Path(sumber)
-    tujuan_path = Path(tujuan)
-    if not sumber_path.exists() or sumber_path.resolve() == tujuan_path.resolve():
-        return
-    siapkan_database(tujuan_path)
-    siapkan_tabel_studi(tujuan_path)
-    siapkan_tabel_rencana(tujuan_path)
-    siapkan_tabel_batas_sks(tujuan_path)
-    siapkan_kolom_target(tujuan_path)
-    siapkan_kolom_syarat_lulus(tujuan_path)
-    siapkan_tabel_checklist(tujuan_path)
-    siapkan_tabel_tugas_akhir(tujuan_path)
-
-    with koneksi(sumber_path) as asal:
-        tabel_asal = {r[0] for r in asal.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table'")}
-    with koneksi(tujuan_path) as conn:
-        for nama in reversed(TABEL_DATA_AKADEMIK):
-            if nama in ("semester",):
-                conn.execute("DELETE FROM mata_kuliah")
-            if nama in tabel_asal:
-                try:
-                    conn.execute(f"DELETE FROM {nama}")
-                except sqlite3.Error:
-                    pass
-        for nama in TABEL_DATA_AKADEMIK:
-            if nama not in tabel_asal:
-                continue
-            with koneksi(sumber_path) as asal:
-                kolom_asal = [r[1] for r in asal.execute(
-                    f"PRAGMA table_info({nama})")]
-                baris = asal.execute(f"SELECT * FROM {nama}").fetchall()
-            if not baris:
-                continue
-            kolom_tujuan = {r[1] for r in conn.execute(
-                f"PRAGMA table_info({nama})")}
-            kolom = [k for k in kolom_asal if k in kolom_tujuan]
-            if not kolom:
-                continue
-            tempat = ", ".join("?" for _ in kolom)
-            daftar_kolom = ", ".join(kolom)
-            for row in baris:
-                conn.execute(
-                    f"INSERT OR REPLACE INTO {nama} ({daftar_kolom}) "
-                    f"VALUES ({tempat})",
-                    [row[k] for k in kolom],
-                )
-        # Pastikan baris default tetap ada.
-        conn.execute(
-            "INSERT OR IGNORE INTO pengaturan (id, skala_json, ambang_json) "
-            "VALUES (1, ?, ?)",
-            (json.dumps(calc.SKALA_DEFAULT), json.dumps(calc.AMBANG_DEFAULT)),
-        )
-        conn.execute(
-            "INSERT OR IGNORE INTO profil (id, nama, prodi, target_ipk) "
-            "VALUES (1, '', '', 3.50)"
-        )
-        conn.execute(
-            "INSERT OR IGNORE INTO batas_sks (id, batas_maks, batas_normal) "
-            "VALUES (1, 24, 20)"
-        )
-
-
-# ---------------------------------------------------------------------------
 # KELAS BIMBINGAN DOSEN WALI (tabel baru, terpisah dari data akademik)
 # ---------------------------------------------------------------------------
 # Tabel: kelas, keanggotaan, jejak_akses, ambang_peringatan. Semua disimpan
@@ -1509,7 +1394,7 @@ def simpan_profil_dosen(username: str, nama: str = "", nidn: str = "",
     user = str(username or "").strip().lower()
     if not user:
         return
-    waktu = datetime.now().isoformat(timespec="seconds")
+    waktu_iso = waktu.sekarang_wib().isoformat(timespec="seconds")
     with koneksi(db_path) as conn:
         conn.execute(
             "INSERT INTO profil_dosen (username, nama, nidn, fakultas, prodi, "
@@ -1522,7 +1407,7 @@ def simpan_profil_dosen(username: str, nama: str = "", nidn: str = "",
             (user, str(nama or "").strip(), str(nidn or "").strip(),
              str(fakultas or "").strip(), str(prodi or "").strip(),
              str(kontak or "").strip(), str(jam_konsultasi or "").strip(),
-             waktu),
+             waktu_iso),
         )
 
 
@@ -1652,15 +1537,14 @@ def ubah_kelas(kelas_id: int, dosen: str, nama: str | None = None,
 def buat_kelas(dosen: str, nama: str, tahun_ajaran: str, kode: str,
                db_path=None) -> int:
     """Membuat kelas baru; mengembalikan id kelas."""
-    from datetime import datetime, timezone
-    waktu = datetime.now(timezone.utc).isoformat()
+    waktu_iso = waktu.sekarang_wib().isoformat()
     with koneksi(db_path) as conn:
         cur = conn.execute(
             "INSERT INTO kelas (dosen, nama, tahun_ajaran, kode, terbuka, "
             "dibuat) VALUES (?, ?, ?, ?, 1, ?)",
             (str(dosen or "").strip().lower(), str(nama or "").strip(),
              str(tahun_ajaran or "").strip(), str(kode or "").strip().upper(),
-             waktu),
+             waktu_iso),
         )
         return int(cur.lastrowid)
 
@@ -1735,9 +1619,8 @@ def ajukan_keanggotaan(kelas_id: int, nim: str, persetujuan: bool,
     Mahasiswa yang sudah 'aktif' atau 'menunggu' tidak bisa mengajukan ulang;
     mahasiswa yang 'keluar'/'ditolak' boleh mengajukan lagi.
     """
-    from datetime import datetime, timezone
     nim_bersih = str(nim or "").strip().upper()
-    waktu = datetime.now(timezone.utc).isoformat()
+    waktu_iso = waktu.sekarang_wib().isoformat()
     if not nim_bersih:
         return {"ok": False, "pesan": "NIM tidak valid."}
     if not persetujuan:
@@ -1756,7 +1639,7 @@ def ajukan_keanggotaan(kelas_id: int, nim: str, persetujuan: bool,
             "waktu) VALUES (?, ?, 'menunggu', 1, ?) "
             "ON CONFLICT(kelas_id, nim) DO UPDATE SET status = 'menunggu', "
             "persetujuan = 1, waktu = excluded.waktu",
-            (int(kelas_id), nim_bersih, waktu),
+            (int(kelas_id), nim_bersih, waktu_iso),
         )
     return {"ok": True, "status": "menunggu"}
 
@@ -1818,16 +1701,15 @@ def kelas_mahasiswa(nim: str, db_path=None) -> list[dict]:
 
 def catat_jejak_akses(dosen: str, mahasiswa: str, halaman: str,
                       db_path=None) -> None:
-    """Mencatat setiap pembukaan data mahasiswa oleh dosen (waktu lokal)."""
-    from datetime import datetime
-    waktu = datetime.now().astimezone().isoformat()
+    """Mencatat setiap pembukaan data mahasiswa oleh dosen."""
+    waktu_iso = waktu.sekarang_wib().isoformat()
     with koneksi(db_path) as conn:
         conn.execute(
             "INSERT INTO jejak_akses (dosen, mahasiswa, halaman, waktu) "
             "VALUES (?, ?, ?, ?)",
             (str(dosen or "").strip().lower(),
              str(mahasiswa or "").strip().upper(),
-             str(halaman or "").strip(), waktu),
+             str(halaman or "").strip(), waktu_iso),
         )
 
 
@@ -1910,15 +1792,14 @@ def buat_kiriman_rencana(kelas_id: int, dosen: str, nim: str,
                          rencana: dict, catatan: str = "",
                          db_path=None) -> int:
     """Menyimpan satu kiriman rencana (status awal 'menunggu')."""
-    from datetime import datetime, timezone
-    waktu = datetime.now(timezone.utc).isoformat()
+    waktu_iso = waktu.sekarang_wib().isoformat()
     with koneksi(db_path) as conn:
         cur = conn.execute(
             "INSERT INTO kiriman_rencana (kelas_id, dosen, nim, waktu, "
             "rencana_json, catatan_mahasiswa, status, komentar_dosen, "
             "waktu_balasan) VALUES (?, ?, ?, ?, ?, ?, 'menunggu', '', '')",
             (int(kelas_id), str(dosen or "").strip().lower(),
-             str(nim or "").strip().upper(), waktu,
+             str(nim or "").strip().upper(), waktu_iso,
              json.dumps(rencana or {}, ensure_ascii=False),
              str(catatan or "").strip()),
         )
@@ -1976,16 +1857,15 @@ def daftar_kiriman_rencana_dosen(dosen: str, db_path=None) -> list[dict]:
 def perbarui_kiriman_status(kiriman_id: int, dosen: str, status: str,
                             komentar: str, db_path=None) -> bool:
     """Memperbarui HANYA status & komentar dosen (isi rencana tidak diubah)."""
-    from datetime import datetime, timezone
     status_baku = str(status or "").strip().lower()
     if status_baku not in ("menunggu", "disetujui", "perlu_revisi"):
         return False
-    waktu = datetime.now(timezone.utc).isoformat()
+    waktu_iso = waktu.sekarang_wib().isoformat()
     with koneksi(db_path) as conn:
         cur = conn.execute(
             "UPDATE kiriman_rencana SET status = ?, komentar_dosen = ?, "
             "waktu_balasan = ? WHERE id = ? AND dosen = ?",
-            (status_baku, str(komentar or "").strip(), waktu,
+            (status_baku, str(komentar or "").strip(), waktu_iso,
              int(kiriman_id), str(dosen or "").strip().lower()),
         )
         return cur.rowcount > 0
@@ -1997,8 +1877,7 @@ def perbarui_kiriman_status(kiriman_id: int, dosen: str, status: str,
 def buat_catatan_bimbingan(dosen: str, kelas_id: int, nim: str,
                            tanggal: str, jenis: str, isi: str,
                            db_path=None) -> int:
-    from datetime import datetime, timezone
-    dibuat = datetime.now(timezone.utc).isoformat()
+    dibuat = waktu.sekarang_wib().isoformat()
     with koneksi(db_path) as conn:
         cur = conn.execute(
             "INSERT INTO catatan_bimbingan (dosen, kelas_id, nim, tanggal, "
@@ -2054,15 +1933,14 @@ def hapus_catatan_bimbingan(catatan_id: int, dosen: str,
 
 def buat_tindak_lanjut(dosen: str, kelas_id: int, nim: str, isi: str,
                        tenggat: str = "", db_path=None) -> int:
-    from datetime import datetime, timezone
-    waktu = datetime.now(timezone.utc).isoformat()
+    waktu_iso = waktu.sekarang_wib().isoformat()
     with koneksi(db_path) as conn:
         cur = conn.execute(
             "INSERT INTO tindak_lanjut (dosen, kelas_id, nim, isi, status, "
             "tenggat, dibuat, diperbarui) VALUES (?, ?, ?, ?, 'Belum', ?, ?, ?)",
             (str(dosen or "").strip().lower(), int(kelas_id),
              str(nim or "").strip().upper(), str(isi or "").strip(),
-             str(tenggat or "").strip(), waktu, waktu),
+             str(tenggat or "").strip(), waktu_iso, waktu_iso),
         )
         return int(cur.lastrowid)
 
@@ -2103,7 +1981,6 @@ def ambil_tindak_lanjut(tindak_id: int, db_path=None) -> dict | None:
 def perbarui_tindak_lanjut(tindak_id: int, dosen: str, isi: str | None,
                            status: str | None, tenggat: str | None,
                            db_path=None) -> bool:
-    from datetime import datetime, timezone
     lama = ambil_tindak_lanjut(tindak_id, db_path)
     if not lama or lama["dosen"] != str(dosen or "").strip().lower():
         return False
@@ -2117,7 +1994,7 @@ def perbarui_tindak_lanjut(tindak_id: int, dosen: str, isi: str | None,
             "UPDATE tindak_lanjut SET isi = ?, status = ?, tenggat = ?, "
             "diperbarui = ? WHERE id = ? AND dosen = ?",
             (isi_baru, status_baru, tenggat_baru,
-             datetime.now(timezone.utc).isoformat(),
+             waktu.sekarang_wib().isoformat(),
              int(tindak_id), str(dosen or "").strip().lower()),
         )
     return True
@@ -2134,15 +2011,14 @@ def hapus_tindak_lanjut(tindak_id: int, dosen: str, db_path=None) -> bool:
 
 def buat_pengumuman(kelas_id: int, dosen: str, judul: str, isi: str,
                     berlaku: str = "", db_path=None) -> int:
-    from datetime import datetime, timezone
-    waktu = datetime.now(timezone.utc).isoformat()
+    waktu_iso = waktu.sekarang_wib().isoformat()
     with koneksi(db_path) as conn:
         cur = conn.execute(
             "INSERT INTO pengumuman (kelas_id, dosen, judul, isi, berlaku, "
             "dibuat) VALUES (?, ?, ?, ?, ?, ?)",
             (int(kelas_id), str(dosen or "").strip().lower(),
              str(judul or "").strip(), str(isi or "").strip(),
-             str(berlaku or "").strip(), waktu),
+             str(berlaku or "").strip(), waktu_iso),
         )
         return int(cur.lastrowid)
 
@@ -2197,7 +2073,6 @@ def pengumuman_untuk_mahasiswa(nim: str, db_path=None) -> list[dict]:
 
 def tutup_pengumuman(pengumuman_id: int, nim: str, db_path=None) -> bool:
     """Mahasiswa menutup kartu pengumuman (hanya untuk dirinya sendiri)."""
-    from datetime import datetime, timezone
     nim_bersih = str(nim or "").strip().upper()
     if not nim_bersih:
         return False
@@ -2215,7 +2090,7 @@ def tutup_pengumuman(pengumuman_id: int, nim: str, db_path=None) -> bool:
             "INSERT OR REPLACE INTO pengumuman_tutup (pengumuman_id, nim, "
             "waktu) VALUES (?, ?, ?)",
             (int(pengumuman_id), nim_bersih,
-             datetime.now(timezone.utc).isoformat()),
+             waktu.sekarang_wib().isoformat()),
         )
     return True
 
@@ -2223,17 +2098,24 @@ def tutup_pengumuman(pengumuman_id: int, nim: str, db_path=None) -> bool:
 def jejak_akses_dosen_rentang(dosen: str, mulai: str | None = None,
                               selesai: str | None = None,
                               db_path=None) -> list[dict]:
-    """Jejak akses dosen dengan filter tanggal (YYYY-MM-DD) opsional."""
+    """Jejak akses dosen dengan filter tanggal WIB (YYYY-MM-DD) opsional.
+
+    Tanggal dibandingkan setelah dikonversi ke WIB sehingga data lama yang
+    tersimpan tanpa zona (dianggap UTC) tetap terfilter dengan benar.
+    """
     sql = ("SELECT dosen, mahasiswa, halaman, waktu FROM jejak_akses "
            "WHERE dosen = ?")
     param = [str(dosen or "").strip().lower()]
-    if mulai:
-        sql += " AND substr(waktu, 1, 10) >= ?"
-        param.append(str(mulai))
-    if selesai:
-        sql += " AND substr(waktu, 1, 10) <= ?"
-        param.append(str(selesai))
     sql += " ORDER BY waktu DESC, id DESC"
     with koneksi(db_path) as conn:
         rows = conn.execute(sql, param).fetchall()
-    return [dict(r) for r in rows]
+    hasil = []
+    for r in rows:
+        item = dict(r)
+        tgl = waktu.tanggal_wib(item.get("waktu"))
+        if mulai and (not tgl or tgl < str(mulai)):
+            continue
+        if selesai and (not tgl or tgl > str(selesai)):
+            continue
+        hasil.append(item)
+    return hasil

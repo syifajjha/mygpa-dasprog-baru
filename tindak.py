@@ -12,7 +12,6 @@ Semua fungsi memeriksa hak akses di sisi server:
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 
 import calc
@@ -20,6 +19,7 @@ import db
 import excel_export
 import kelas
 import pdf_export
+import waktu
 
 CATATAN_RESMI = kelas.CATATAN_DATA_BUKAN_RESMI
 PERINGATAN_EKSPOR = (
@@ -38,15 +38,15 @@ def _path(db_path=None) -> Path:
 
 
 def format_waktu(teks: str | None) -> str:
+    """Format waktu/tanggal ke WIB; tanggal WIB ditampilkan tanpa jam."""
     if not teks:
         return "-"
-    try:
-        dt = datetime.fromisoformat(str(teks))
-        if dt.tzinfo is not None:
-            dt = dt.astimezone()
-        return dt.strftime("%d/%m/%Y %H:%M")
-    except ValueError:
-        return str(teks)
+    teks_bersih = str(teks).strip()
+    if len(teks_bersih) == 10 and teks_bersih[4:5] == "-":
+        dt = waktu.parse_waktu(teks_bersih)
+        if dt is not None:
+            return f"{dt.strftime('%d/%m/%Y')} {waktu.LABEL_WIB}"
+    return waktu.format_waktu_wib(teks_bersih)
 
 
 def _nama_mahasiswa(nim: str, db_path=None) -> str:
@@ -79,7 +79,7 @@ def tambah_catatan(dosen: str, kelas_id: int, nim: str, tanggal: str,
                 "pesan": "Mahasiswa tidak berstatus aktif di kelas ini."}
     tanggal_bersih = str(tanggal or "").strip()
     if not tanggal_bersih:
-        tanggal_bersih = datetime.now().strftime("%Y-%m-%d")
+        tanggal_bersih = waktu.sekarang_wib().strftime("%Y-%m-%d")
     isi_bersih = str(isi or "").strip()
     if not isi_bersih:
         return {"ok": False, "pesan": "Isi catatan belum diisi."}
@@ -267,7 +267,8 @@ def jejak_akses_dosen(dosen: str, mulai: str | None = None,
         item["nama_mahasiswa"] = _nama_mahasiswa(baris.get("mahasiswa", ""),
                                                  path)
         item["waktu_tampil"] = format_waktu(baris.get("waktu"))
-        item["tanggal"] = str(baris.get("waktu") or "")[:10]
+        item["tanggal"] = (waktu.tanggal_wib(baris.get("waktu"))
+                           or str(baris.get("waktu") or "")[:10])
         hasil.append(item)
     return hasil
 

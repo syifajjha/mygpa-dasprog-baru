@@ -18,6 +18,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 import calc
+import waktu
 
 TEKS_KOSONG = "Belum ada data"
 DESIMAL_DEFAULT = 2
@@ -112,6 +113,7 @@ def _buat_sheet_profil(ws, profil: dict, desimal: int) -> None:
         ])
         ws.cell(row=2, column=3).number_format = "0.00"
 
+    ws.append([f"Tanggal cetak: {waktu.tanggal_cetak_wib()}"])
     _gaya_data(ws)
     _rapikan_kolom(ws)
 
@@ -331,17 +333,19 @@ def _buat_sheet_tindak_lanjut(ws, tindak_lanjut: list[dict]) -> None:
     _gaya_header_warna(ws, 6, _WARNA_TEAL)
 
     for t in tindak_lanjut or []:
-        tanggal = str(t.get("dibuat") or "")
+        tanggal = waktu.tanggal_wib(t.get("dibuat")) or "-"
+        tenggat = waktu.tanggal_wib(t.get("tenggat")) or "-"
         ws.append([
-            tanggal[:10] if tanggal else "-",
+            f"{tanggal} {waktu.LABEL_WIB}" if tanggal != "-" else "-",
             str(t.get("nama_mahasiswa") or "-"),
             str(t.get("nim") or "-"),
             str(t.get("isi") or "-"),
             str(t.get("status") or "-"),
-            str(t.get("tenggat") or "-") or "-",
+            f"{tenggat} {waktu.LABEL_WIB}" if tenggat != "-" else "-",
         ])
     if not tindak_lanjut:
         ws.append([TEKS_KOSONG, "", "", "", "", ""])
+    ws.append([f"Tanggal cetak: {waktu.tanggal_cetak_wib()}"])
     _gaya_data(ws)
     _rapikan_kolom(ws)
 

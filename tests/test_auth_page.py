@@ -1,4 +1,4 @@
-"""Uji AppTest alur masuk/daftar, sesi, mode tamu, dan halaman dosen."""
+"""Uji AppTest alur masuk/daftar, sesi, dan halaman dosen."""
 
 from __future__ import annotations
 
@@ -96,11 +96,17 @@ def test_halaman_masuk_identitas_dan_ukuran(tmp_path):
     assert any(t.label == "NIM" for t in at.text_input)
     assert "🎓" in gabung and "#1e88e5" in gabung
 
-    # Tombol masuk, lupa password, dan mode tamu.
+    # Tombol masuk dan lupa password; tidak ada lagi tombol mode tamu.
     label_tombol = [b.label for b in at.button]
     assert "Masuk" in label_tombol
     assert "Lupa password?" in label_tombol
-    assert "Coba tanpa akun" in label_tombol
+    assert "Coba tanpa akun" not in label_tombol
+    assert not any(b.key == "auth_tamu" for b in at.button)
+    assert "atau coba dulu tanpa akun" not in gabung
+    assert "Mode tamu" not in gabung
+    # Kalimat sapaan di halaman masuk sudah diperbarui.
+    assert ("Catat IP, IPK, dan target akademikmu dalam satu tempat. "
+            "Buat akun supaya datamu tersimpan atas namamu.") in gabung
 
     # Ganti peran ke Dosen: label Username, aksen hijau teal, ikon sendiri.
     at.segmented_control(key="auth_peran").set_value("Dosen").run()
@@ -116,12 +122,123 @@ def test_halaman_masuk_identitas_dan_ukuran(tmp_path):
 
 def test_sapaan_sesuai_waktu():
     import auth_page
+    import waktu
 
-    assert auth_page.sapaan_sesuai_waktu(7) == "Selamat pagi,"
-    assert auth_page.sapaan_sesuai_waktu(12) == "Selamat siang,"
-    assert auth_page.sapaan_sesuai_waktu(16) == "Selamat sore,"
-    assert auth_page.sapaan_sesuai_waktu(20) == "Selamat malam,"
-    assert auth_page.sapaan_sesuai_waktu(1) == "Selamat malam,"
+    # Batas-batas jam WIB: pagi 04.00-10.59, siang 11.00-14.59,
+    # sore 15.00-17.59, malam 18.00-03.59.
+    for jam in (4, 7, 10):
+        assert auth_page.sapaan_sesuai_waktu(jam) == "Selamat pagi,"
+        assert waktu.sapaan_sesuai_waktu(jam) == "Selamat pagi,"
+    for jam in (11, 12, 14):
+        assert auth_page.sapaan_sesuai_waktu(jam) == "Selamat siang,"
+    for jam in (15, 16, 17):
+        assert auth_page.sapaan_sesuai_waktu(jam) == "Selamat sore,"
+    for jam in (18, 20, 23, 0, 1, 3):
+        assert auth_page.sapaan_sesuai_waktu(jam) == "Selamat malam,"
+    # Jam tanpa argumen memakai jam WIB saat ini.
+    jam_wib = waktu.sekarang_wib().hour
+    assert auth_page.sapaan_sesuai_waktu() == waktu.sapaan_sesuai_waktu(jam_wib)
+
+
+def test_tampilan_waktu_memakai_wib():
+    import auth_page  # noqa: F401
+    import db
+    import kelas
+    import pdf_export
+    import tindak
+    import waktu
+
+    # Helper waktu sekarang berzona WIB (UTC+7).
+    sekarang = waktu.sekarang_wib()
+    assert sekarang.utcoffset().total_seconds() == 7 * 3600
+    assert str(sekarang.tzinfo) in ("Asia/Jakarta", "WIB") or \
+        sekarang.utcoffset().total_seconds() == 7 * 3600
+
+    # Utilitas format: waktu berzona dikonversi ke WIB + label WIB.
+    assert waktu.format_waktu_wib("2026-01-01T10:00:00+00:00") == \
+        "01/01/2026 17:00 WIB"
+    assert waktu.format_waktu_wib("2026-01-01 10:00:00") == \
+        "01/01/2026 17:00 WIB"  # data lama tanpa zona dianggap UTC
+    assert waktu.format_waktu_wib("2026-01-01T10:00:00+07:00") == \
+        "01/01/2026 10:00 WIB"
+
+    # Format waktu modul tampilan memakai WIB.
+    assert kelas._format_waktu("2026-01-01T10:00:00+00:00") == \
+        "01/01/2026 17:00 WIB"
+    assert tindak.format_waktu("2026-01-01T10:00:00+00:00") == \
+        "01/01/2026 17:00 WIB"
+    assert tindak.format_waktu("2026-01-05") == "05/01/2026 WIB"
+
+    # Tanggal cetak PDF/Excel memuat WIB.
+    assert waktu.tanggal_cetak_wib().endswith("WIB")
+    assert "Tanggal cetak" in waktu.tanggal_cetak_wib() or \
+        waktu.tanggal_cetak_wib().endswith("WIB")
+
+
+def test_penyimpanan_waktu_iso_berzona_dan_data_lama_utc(tmp_path):
+    import db
+
+    p = tmp_path / "waktu.db"
+    db.siapkan_database(p)
+    db.siapkan_tabel_studi(p)
+    db.siapkan_tabel_rencana(p)
+    db.siapkan_tabel_batas_sks(p)
+    db.siapkan_kolom_target(p)
+    db.siapkan_kolom_syarat_lulus(p)
+    db.siapkan_tabel_checklist(p)
+    db.siapkan_tabel_tugas_akhir(p)
+    db.siapkan_tabel_kelas(p)
+
+    # Waktu tersimpan berupa ISO dengan zona waktu eksplisit.
+    db.catat_jejak_akses("dosen.fki", "L300260001", "Detail", p)
+    baris = db.jejak_akses_untuk_mahasiswa("L300260001", p)[0]
+    assert baris["waktu"].endswith("+07:00")
+    assert "T" in baris["waktu"]
+
+    # Data lama tanpa zona dianggap UTC saat dibaca, tidak diubah di DB.
+    with db.koneksi(p) as conn:
+        conn.execute(
+            "INSERT INTO jejak_akses (dosen, mahasiswa, halaman, waktu) "
+            "VALUES (?, ?, ?, ?)",
+            ("dosen.fki", "L300260001", "Lama", "2026-01-01T10:00:00"))
+    import kelas
+    import waktu
+    daftar = kelas.jejak_akses_mahasiswa("L300260001", p)
+    lama = [j for j in daftar if j["halaman"] == "Lama"][0]
+    assert lama["waktu"] == "2026-01-01T10:00:00"  # data lama utuh
+    assert lama["waktu_tampil"] == "01/01/2026 17:00 WIB"
+    # Filter tanggal memakai tanggal WIB.
+    with db.koneksi(p) as conn:
+        masih = conn.execute(
+            "SELECT waktu FROM jejak_akses WHERE halaman = 'Lama'"
+        ).fetchone()["waktu"]
+    assert masih == "2026-01-01T10:00:00"
+    assert waktu.tanggal_wib(masih) == "2026-01-01"
+
+
+def test_tampilan_waktu_beranda_mahasiswa_dan_dosen_wib(tmp_path,
+                                                        monkeypatch):
+    import auth
+    import db
+    import waktu
+
+    db_path = tmp_path / "uji.db"
+    auth.buat_akun("Mahasiswa", "L300260046", "Budi", "rahasia123",
+                   store=auth.SQLiteAuthStore(db_path))
+    # Paksa sapaan memakai jam WIB tertentu (pagi).
+    monkeypatch.setattr(waktu, "sekarang_wib",
+                        lambda: waktu.datetime(2026, 1, 1, 7, 0,
+                                               tzinfo=waktu.WIB))
+    at = _app(db_path)
+    at.run()
+    at.text_input(key="auth_masuk_nim").input("L300260046")
+    at.text_input(key="auth_masuk_sandi").input("rahasia123")
+    at.button(key="auth_tombol_masuk").click().run()
+    assert not at.exception
+    gabung = _gabung_markdown(at) + "\n" + "\n".join(
+        str(c.value) for c in at.caption)
+    assert "Selamat pagi," in gabung
+    assert "WIB" in gabung
 
 
 # ---------------------------------------------------------------------------
@@ -329,39 +446,117 @@ def test_lupa_password_dengan_kode_pemulihan_di_ui(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# MODE TAMU MASIH BERJALAN & TOMBOL KELUAR
+# MODE TAMU SUDAH DIHAPUS & TOMBOL KELUAR
 # ---------------------------------------------------------------------------
-def test_mode_tamu_masih_berjalan(tmp_path):
+def test_mode_tamu_dihapus_dan_tamu_di_url_diabaikan(tmp_path):
+    at = _app(tmp_path / "uji.db")
+    at.query_params["tamu"] = "abcdef1234567890"
+    at.run()
+    assert not at.exception
+    # Halaman masuk tampil dan tidak ada sesi yang dibuat.
+    assert "auth_pengguna" not in at.session_state
+    assert any(b.key == "auth_tombol_masuk" for b in at.button)
+    assert not any(b.key == "auth_tamu" for b in at.button)
+    assert "Mode tamu" not in _gabung_markdown(at)
+    assert "Kode data" not in _gabung_markdown(at)
+
+    # Sesi sisa "Tamu" yang dipaksakan juga tidak memberi akses.
+    at.session_state["auth_pengguna"] = {
+        "id": "tamu", "nama": "Tamu", "peran": "Tamu"}
+    at.run()
+    assert not at.exception
+    assert "auth_pengguna" not in at.session_state
+    assert any(b.key == "auth_tombol_masuk" for b in at.button)
+    assert not any("nav_" in str(b.key) for b in at.sidebar.button)
+
+    # Halaman mahasiswa/dosen tanpa login selalu kembali ke halaman masuk.
+    at3 = _app(tmp_path / "uji.db")
+    at3.query_params["tamu"] = "abcdef1234567890"
+    at3.context["url"] = "http://localhost:8501/ip-semester"
+    at3.run()
+    assert not at3.exception
+    assert any(b.key == "auth_tombol_masuk" for b in at3.button)
+    assert at3.session_state.get("auth_pengguna") is None
+
+    # Mahasiswa yang login bisa keluar dan kembali ke halaman masuk.
+    at4 = _app(tmp_path / "uji.db")
+    at4.run()
+    _daftar_mahasiswa_ui(at4)
+    _lanjut_setelah_kode(at4)
+    assert at4.session_state["auth_pengguna"]["peran"] == "Mahasiswa"
+    at4.sidebar.button(key="tombol_keluar").click().run()
+    assert "auth_pengguna" not in at4.session_state
+    assert "auth_tombol_masuk" in [b.key for b in at4.button]
+
+
+def test_semua_halaman_mahasiswa_tanpa_galat_setelah_mode_tamu_dihapus(
+        tmp_path):
+    """Semua menu mahasiswa bisa dibuka setelah login tanpa error."""
     at = _app(tmp_path / "uji.db")
     at.run()
-    at.button(key="auth_tamu").click().run()
+    _daftar_mahasiswa_ui(at)
+    _lanjut_setelah_kode(at)
     assert not at.exception
-    assert at.session_state["auth_pengguna"] == {
-        "id": "tamu", "nama": "Tamu", "peran": "Tamu"}
-    # Kode tamu ada di URL (?tamu=...) dan sidebar menampilkan menu.
-    assert auth.kode_tamu_valid(at.query_params.get("tamu"))
-    assert [t.value for t in at.title] == ["MyGPA"]
-    sidebar = "\n".join(str(m.value) for m in at.sidebar.markdown)
-    assert "Tamu" in sidebar
-    assert any(b.key == "nav_ip-semester" for b in at.sidebar.button)
-    # Halaman menunya tetap jalan.
-    at.sidebar.button(key="nav_ip-semester").click().run()
+    slug_menu = [
+        "beranda", "dashboard", "profil", "ip-semester", "ipk-kumulatif",
+        "nilai-akhir", "simulasi-what-if", "skenario-semester-depan",
+        "target-saya", "rencana-studi", "statistik-nilai",
+        "kelas-bimbingan", "meja-perwalian", "syarat-lulus-ums",
+        "khs-transkrip", "kesiapan-beasiswa", "pengaturan", "data",
+        "keamanan-akun",
+    ]
+    for slug in slug_menu:
+        kunci = f"nav_{slug}"
+        tombol = [b for b in at.sidebar.button if b.key == kunci]
+        assert tombol, f"tombol menu {kunci} tidak ditemukan"
+        tombol[0].click().run()
+        assert not at.exception, f"halaman {slug} error: {at.exception}"
+        assert at.session_state["auth_pengguna"]["peran"] == "Mahasiswa"
+
+
+def test_semua_halaman_dosen_tanpa_galat_setelah_mode_tamu_dihapus(
+        tmp_path, monkeypatch):
+    """Semua menu dosen wali bisa dibuka setelah login tanpa error."""
+    monkeypatch.setenv("KODE_UNDANGAN_DOSEN", "kode-uji")
+    db_path = tmp_path / "uji.db"
+    auth.siapkan_tabel(auth.SQLiteAuthStore(db_path))
+    auth.buat_akun("Dosen", "dosen.fki", "Dosen FKI", "dosen12345",
+                   kode_undangan="kode-uji",
+                   store=auth.SQLiteAuthStore(db_path))
+    at = _app(db_path)
+    at.run()
+    at.segmented_control(key="auth_peran").set_value("Dosen").run()
+    at.text_input(key="auth_masuk_username").input("dosen.fki")
+    at.text_input(key="auth_masuk_sandi").input("dosen12345")
+    at.button(key="auth_tombol_masuk").click().run()
     assert not at.exception
+    slug_menu = [
+        "beranda_dosen", "profil_dosen", "ringkasan_kelas",
+        "kelas_bimbingan_dosen", "daftar_mahasiswa", "lampu_lalu_lintas",
+        "jalur_lulus", "penghambat", "meja_perwalian_dosen",
+        "ruang_simulasi_bantuan", "lembar_bimbingan", "peta_panas",
+        "catatan_tindak_lanjut", "pengumuman_dosen", "jejak_akses_dosen",
+        "ekspor_dosen", "pengaturan_dosen", "keamanan_akun_dosen",
+    ]
+    for slug in slug_menu:
+        kunci = f"nav_dosen_{slug}"
+        tombol = [b for b in at.sidebar.button if b.key == kunci]
+        assert tombol, f"tombol menu {kunci} tidak ditemukan"
+        tombol[0].click().run()
+        assert not at.exception, f"halaman {slug} error: {at.exception}"
+        assert at.session_state["auth_pengguna"]["peran"] == "Dosen"
 
-    # Kode tamu di URL dipertahankan saat membuka ulang aplikasi.
-    kode = at.query_params.get("tamu")
-    at2 = _app(tmp_path / "uji.db")
-    at2.query_params["tamu"] = kode
-    at2.session_state["auth_pengguna"] = {
-        "id": "tamu", "nama": "Tamu", "peran": "Tamu"}
-    at2.run()
-    assert not at2.exception
-    assert at2.query_params.get("tamu") == kode
 
-    # Keluar dari mode tamu kembali ke halaman masuk.
-    at.sidebar.button(key="tombol_keluar").click().run()
+def test_beranda_mahasiswa_dan_dosen_tanpa_login_kembali_ke_masuk(tmp_path,
+                                                                 monkeypatch):
+    # Halaman dosen tanpa login tetap halaman masuk.
+    at = _app(tmp_path / "uji.db")
+    at.context["url"] = "http://localhost:8501/beranda-dosen"
+    at.run()
+    assert not at.exception
+    assert any(b.key == "auth_tombol_masuk" for b in at.button)
     assert "auth_pengguna" not in at.session_state
-    assert "auth_tombol_masuk" in [b.key for b in at.button]
+    assert "Beranda Dosen Wali" not in [t.value for t in at.title]
 
 
 # ---------------------------------------------------------------------------
@@ -420,14 +615,15 @@ def test_mahasiswa_punya_data_terpisah_dari_tamu(tmp_path):
     assert db_mod.ambil_profil(db_path)["nama"] == ""
 
 
-def test_tawaran_pindah_data_tamu_ke_akun(tmp_path):
+def test_tawaran_pindah_data_tamu_dan_impor_json_tidak_ada(tmp_path):
     import db as db_mod
 
     db_path = tmp_path / "uji.db"
     auth.buat_akun("Mahasiswa", "L300260046", "Budi", "rahasia123",
                    store=auth.SQLiteAuthStore(db_path))
 
-    # Isi data di database tamu (database utama).
+    # Data lama di database utama tetap utuh, tetapi tidak ditawarkan
+    # pemindahan ke akun dan tidak bisa diakses lewat parameter URL.
     os.environ["MYGPA_DB"] = str(db_path)
     if "db" in sys.modules:
         sys.modules["db"].DB_PATH = db_path
@@ -440,31 +636,25 @@ def test_tawaran_pindah_data_tamu_ke_akun(tmp_path):
     db_mod.siapkan_kolom_syarat_lulus(db_path)
     db_mod.siapkan_tabel_checklist(db_path)
     db_mod.siapkan_tabel_tugas_akhir(db_path)
-    db_mod.simpan_profil("Tamu Data", "S1 - Teknik Informatika", 3.5,
+    db_mod.simpan_profil("Data Lama", "S1 - Teknik Informatika", 3.5,
                          db_path=db_path)
-    sid = db_mod.ambil_semester(db_path)[0]["id"]
-    db_mod.tambah_mata_kuliah(sid, "Algoritma", 3, "A", db_path=db_path)
 
     at = _app(db_path)
     at.query_params["tamu"] = "abcdef1234567890"
     at.run()
+    assert not at.exception
+    # Sebelum login: halaman masuk, data lama tidak ditampilkan.
+    assert any(b.key == "auth_tombol_masuk" for b in at.button)
+    assert "Data Lama" not in _gabung_markdown(at)
+
     at.text_input(key="auth_masuk_nim").input("L300260046")
     at.text_input(key="auth_masuk_sandi").input("rahasia123")
     at.button(key="auth_tombol_masuk").click().run()
     assert not at.exception
-    assert "Pindahkan data tamu ke akunku?" in _gabung_markdown(at)
-    assert any(b.key == "tawaran_pindah_ya" for b in at.button)
-
-    at.button(key="tawaran_pindah_ya").click().run()
-    assert not at.exception
-    akun_db = db_mod.path_data_akun("Mahasiswa", "L300260046")
-    assert db_mod.ambil_profil(akun_db)["nama"] == "Tamu Data"
-    assert db_mod.ambil_semua_data(akun_db)[0]["mk"][0]["nama"] == "Algoritma"
-    # Tawaran hanya sekali: tidak muncul lagi setelah dipindahkan.
+    assert "Pindahkan data tamu ke akunku?" not in _gabung_markdown(at)
     assert not any(b.key == "tawaran_pindah_ya" for b in at.button)
-
-    # Data tamu tetap utuh.
-    assert db_mod.ambil_profil(db_path)["nama"] == "Tamu Data"
+    # Data lama di database utama tidak diubah/dihapus.
+    assert db_mod.ambil_profil(db_path)["nama"] == "Data Lama"
 
 
 # ---------------------------------------------------------------------------
